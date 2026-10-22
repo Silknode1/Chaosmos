@@ -21,6 +21,11 @@ export class JobsClient {
     return this.call(`jobs/${encodeURIComponent(jobId)}/artifacts`, lease, artifact);
   }
 
+  /** Ask the control plane to verify and burn the push grant for exactly this operation. */
+  consumeGrant(jobId: string, lease: string, descriptor: unknown): Promise<unknown> {
+    return this.call(`jobs/${encodeURIComponent(jobId)}/grant`, lease, { descriptor });
+  }
+
   finish(jobId: string, lease: string, input: JobFinishInput): Promise<unknown> {
     return this.call(`jobs/${encodeURIComponent(jobId)}/finish`, lease, input);
   }

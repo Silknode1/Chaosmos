@@ -50,6 +50,20 @@ claude -p --output-format stream-json --verbose --safe-mode --restricted --stric
 - The final `result` text becomes a `plan.md` artifact. It is redacted on the host, capped at 64 KB, and shown in the UI as untrusted plain text.
 - Model text never enters events.
 
+## Addendum (2026-10-22): write steps and approved pushes
+
+**Write steps.** `repo-write` agent steps run with Edit/Write added. The host, not the agent, decides what is committed:
+1. It stages the diff.
+2. It checks every changed path against the mission's allowed paths (no symlinks, no `..`).
+3. It commits to `chaosmos/<runId>`, a new local branch. The default branch is never touched.
+
+A violation fails the step, and the rejected diff is kept for review.
+
+**Pushes.** A `git_push` step:
+- follows a `human_approval` gate whose descriptor (`gitPushDescriptor`) binds remote, branch and commit;
+- runs only after the host re-derives that descriptor from the real clone and the control plane burns the matching single-use grant;
+- also needs per-project `allowPush` in the host policy.
+
 ## Consequences
 
 - Only read-only agent steps on Claude Code are executable for now. `liveSupportIssues()` rejects other workflows at preflight, with reasons.

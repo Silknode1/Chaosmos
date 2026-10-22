@@ -1,11 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { and, asc, eq, inArray, lt } from 'drizzle-orm';
 import {
+  JOB_CONTEXT_MAX_BYTES,
+  PROVIDER_IDS,
   JobArtifactInputSchema,
   JobFinishInputSchema,
   JobSpecSchema,
   RunEventInputSchema,
   type AdapterCapabilities,
+  type Approval,
+  type JobFinishInput,
   type JobClaimResponse,
   type JobSpec,
   type MissionInput,
@@ -13,14 +17,18 @@ import {
   type RunEventInput,
   type RunEventType,
 } from '@chaosmos/contracts';
-import { artifacts, hosts, jobs, projects, runs, type Db } from '@chaosmos/db';
+import { approvals, artifacts, hosts, jobs, projects, runs, type Db } from '@chaosmos/db';
 import { bindRoles, BUILTIN_WORKFLOWS, liveSupportIssues, type RunProjection, type WorkflowDefinition } from '@chaosmos/orchestration';
+import { gitPushDescriptor, normalizeRemote, type OperationDescriptor } from '@chaosmos/policy';
 import { AppError, newId, safeEqual, sha256 } from '../util';
+import type { ApprovalService } from './approvals';
 import { audit } from './audit';
 import { ingestEventsTx, type DbOrTx, type IngestOptions, type Tx } from './ingest';
 import { deriveHostStatus } from './mappers';
 
 export const LEASE_TTL_MS = 60_000;
+/** A live push waits up to a day for the owner. */
+export const LIVE_APPROVAL_TTL_MS = 24 * 3_600_000;
 
 /** Event types a host may report for the job it holds. Lifecycle verdicts stay with the scheduler. */
 const HOST_EVENT_TYPES: ReadonlySet<RunEventType> = new Set(['step.started', 'tool.started', 'tool.completed', 'tool.failed', 'session.output_available', 'cost.observed']);
@@ -37,6 +45,7 @@ export class JobService {
     private readonly db: Db,
     private readonly ingestOpts: IngestOptions,
     private readonly onCommitted: () => void,
+    private readonly approvals?: ApprovalService,
   ) {}
 
   // ── Preflight ────────────────────────────────────────────────────────────
@@ -85,22 +94,44 @@ export class JobService {
 
   // ── Scheduling ───────────────────────────────────────────────────────────
 
-  /** Queue every step whose dependencies have succeeded (root steps for a new run). */
+  /**
+   * Advance the DAG: every step whose dependencies have succeeded is queued
+   * (agent → job), gated (human_approval → hash-bound approval for the exact
+   * push it unlocks), or — once its grant exists — dispatched (git_push → job).
+   */
   async enqueueReady(t: Tx, runId: string, hostId: string): Promise<void> {
     const [run] = await t.select().from(runs).where(eq(runs.id, runId)).limit(1);
     if (!run) throw new AppError('unknown_run', `Run ${runId} not found`, 404);
     const def = this.definitionFor(run);
     const projection = run.projection as RunProjection;
-    const existing = await t.select({ stepKey: jobs.stepKey }).from(jobs).where(eq(jobs.runId, runId));
+    const existing = await t.select().from(jobs).where(eq(jobs.runId, runId));
     const queued = new Set(existing.map((j) => j.stepKey));
-    const config = run.config as { timeoutMinutes?: number };
+    const config = run.config as { timeoutMinutes?: number; allowedPaths?: string[] };
     for (const step of def.steps) {
       if (queued.has(step.id)) continue;
       if (!step.needs.every((n) => projection.steps[n]?.status === 'succeeded')) continue;
+
+      if (step.type === 'human_approval') {
+        await this.requestPushApproval(t, run, def, step.id, hostId, existing);
+        continue;
+      }
+      let push: JobSpec['push'];
+      let stepRunId = newId('stp');
+      if (step.type === 'git_push') {
+        const [approval] = await t.select().from(approvals).where(and(eq(approvals.runId, runId), eq(approvals.status, 'granted')));
+        const descriptor = approval?.detail ? ((approval.detail as { descriptor?: OperationDescriptor }).descriptor) : undefined;
+        if (!approval || !descriptor || (approval.detail as { stepKey?: string }).stepKey !== step.requiresApproval) continue;
+        const args = descriptor.arguments as { branch: string; commit: string };
+        push = { branch: args.branch, commit: args.commit, approvalId: approval.id };
+        stepRunId = descriptor.stepRunId!;
+      } else if (step.type !== 'agent') {
+        continue;
+      }
       const jobId = newId('job');
-      const stepRunId = newId('stp');
+      const context = step.type === 'agent' && step.sideEffectClass === 'repo-write' ? await this.upstreamContext(t, runId) : [];
       const spec: JobSpec = JobSpecSchema.parse({
         jobId,
+        kind: step.type === 'git_push' ? 'git_push' : 'agent',
         runId,
         stepKey: step.id,
         stepRunId,
@@ -112,10 +143,79 @@ export class JobService {
         timeoutMinutes: Math.min(step.timeoutMinutes, config.timeoutMinutes ?? step.timeoutMinutes),
         correlationId: run.correlationId ?? undefined,
         attempt: 1,
+        allowedPaths: config.allowedPaths ?? [],
+        context,
+        push,
       });
       await ingestEventsTx(t, [this.schedulerEvent(run.id, 'step.ready', { stepKey: step.id, label: step.label, jobId }, { stepRunId, hostId, provider: step.provider })], this.ingestOpts);
-      await t.insert(jobs).values({ id: jobId, runId, stepKey: step.id, stepRunId, hostId, provider: step.provider!, projectId: run.projectId, status: 'queued', spec, createdAt: new Date().toISOString() });
+      await t.insert(jobs).values({ id: jobId, runId, stepKey: step.id, stepRunId, hostId, provider: step.provider ?? 'none', projectId: run.projectId, status: 'queued', spec, createdAt: new Date().toISOString() });
     }
+  }
+
+  /** The approval shows — and its hash binds — the exact remote, branch and commit the host will push. */
+  private async requestPushApproval(t: Tx, run: typeof runs.$inferSelect, def: WorkflowDefinition, gateKey: string, hostId: string, existing: JobRow[]): Promise<void> {
+    const eventId = `evt_${run.id}_${gateKey}_requested`;
+    const [already] = await t.select({ id: approvals.id }).from(approvals).where(eq(approvals.id, `apr_${eventId.replace(/^evt_/, '')}`)).limit(1);
+    if (already || !this.approvals) return;
+    const pushStep = def.steps.find((s) => s.requiresApproval === gateKey);
+    const writer = existing.find((j) => j.status === 'succeeded' && (j.outcome as JobFinishInput | null)?.branch);
+    const outcome = writer?.outcome as JobFinishInput | undefined;
+    const [project] = await t.select().from(projects).where(eq(projects.id, run.projectId)).limit(1);
+    if (!pushStep || !outcome?.branch || !outcome.repoCommit || !project?.repoRoot) {
+      await ingestEventsTx(t, [this.schedulerEvent(run.id, 'run.failed', { reason: !project?.repoRoot ? 'This project has no remote to push to; the branch stays local.' : 'No committed branch to approve.' })], this.ingestOpts);
+      return;
+    }
+    const descriptor = gitPushDescriptor({ runId: run.id, stepRunId: newId('stp'), hostId, projectId: run.projectId, remote: project.repoRoot, branch: outcome.branch, commit: outcome.repoCommit });
+    await this.approvals.request(
+      {
+        runId: run.id,
+        stepRunId: `${run.id}:${gateKey}`,
+        stepKey: gateKey,
+        hostId,
+        descriptor,
+        riskLevel: 'medium',
+        requestedBy: `run:${run.id}`,
+        ttlMs: LIVE_APPROVAL_TTL_MS,
+        simulated: false,
+        eventId,
+        correlationId: run.correlationId ?? undefined,
+        rationale: `Push ${outcome.branch} (${outcome.repoCommit.slice(0, 12)}, ${outcome.changedFiles?.length ?? '?'} files) to ${normalizeRemote(project.repoRoot)}. No force push, no PR, no merge.`,
+      },
+      t,
+    );
+  }
+
+  /** Plans written upstream become the implement step's (untrusted) context. */
+  private async upstreamContext(t: Tx, runId: string): Promise<JobSpec['context']> {
+    const rows = await t.select().from(artifacts).where(and(eq(artifacts.runId, runId), eq(artifacts.kind, 'plan')));
+    return rows.slice(-2).map((a) => ({ name: a.name, kind: a.kind, content: (a.content ?? '').slice(0, JOB_CONTEXT_MAX_BYTES) }));
+  }
+
+  /** Owner decided on a live gate: continue to the push, or stop with the branch kept local. */
+  async onApprovalDecision(approval: Approval): Promise<void> {
+    if (approval.simulated) return;
+    const [run] = await this.db.select().from(runs).where(eq(runs.id, approval.runId)).limit(1);
+    if (!run || run.simulated || !run.hostId || ['succeeded', 'failed', 'cancelled'].includes(run.status)) return;
+    await this.db.transaction(async (t) => {
+      if (approval.status === 'granted') await this.enqueueReady(t, run.id, run.hostId!);
+      else await ingestEventsTx(t, [this.schedulerEvent(run.id, 'run.cancelled', { reason: `Push ${approval.status}; the committed branch stays local in the disposable clone.` })], this.ingestOpts);
+    });
+    this.onCommitted();
+  }
+
+  /**
+   * Host-side grant check for a push job: the host sends the descriptor it
+   * derived from the real repository; the single-use grant is verified
+   * against it and burned atomically.
+   */
+  async consumePushGrant(hostId: string, jobId: string, leaseToken: string, attempted: unknown): Promise<{ ok: true; grantId: string }> {
+    const job = await this.requireLease(hostId, jobId, leaseToken);
+    const spec = JobSpecSchema.parse(job.spec);
+    if (spec.kind !== 'git_push' || !spec.push || !this.approvals) throw new AppError('not_a_push_job', 'This job does not push', 422);
+    const descriptor = attempted as OperationDescriptor;
+    const result = await this.approvals.consumeGrant(spec.push.approvalId, descriptor, `host:${hostId}`);
+    if (!result.ok) throw new AppError('grant_rejected', `Push grant rejected: ${result.reason}`, 403);
+    return result;
   }
 
   // ── Host-facing ──────────────────────────────────────────────────────────
@@ -196,7 +296,7 @@ export class JobService {
       if (status === 'cancelled') {
         await ingestEventsTx(t, [this.schedulerEvent(job.runId, 'run.cancelled', { reason: input.reason ?? 'Cancelled by owner; the host stopped the agent process.' }, { hostId })], this.ingestOpts);
       } else {
-        const payload = { stepKey: job.stepKey, exitCode: input.exitCode ?? undefined, outcome: input.outcome, reason: input.reason, repoCommit: input.repoCommit };
+        const payload = { stepKey: job.stepKey, exitCode: input.exitCode ?? undefined, outcome: input.outcome, reason: input.reason, repoCommit: input.repoCommit, branch: input.branch, changedFiles: input.changedFiles?.length, pushed: input.pushed };
         await ingestEventsTx(t, [this.schedulerEvent(job.runId, status === 'succeeded' ? 'step.completed' : 'step.failed', payload, meta)], this.ingestOpts);
         await this.advance(t, job.runId, hostId, input.reason);
       }
@@ -293,7 +393,8 @@ export class JobService {
     const e: RunEventInput = { id: newId('evt'), runId, type, occurredAt: new Date().toISOString(), source: meta.source ?? 'scheduler', correlationId: `corr_${runId}`, simulated: false, payload };
     if (meta.stepRunId) e.stepRunId = meta.stepRunId;
     if (meta.hostId) e.hostId = meta.hostId;
-    if (meta.provider) e.provider = meta.provider as RunEventInput['provider'];
+    // Push jobs have no provider; their table row carries a placeholder that is never an event provider.
+    if (meta.provider && (PROVIDER_IDS as readonly string[]).includes(meta.provider)) e.provider = meta.provider as RunEventInput['provider'];
     return e;
   }
 

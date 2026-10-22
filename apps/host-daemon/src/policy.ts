@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { HostProjectSchema, type HostProject, type JobSpec } from '@chaosmos/contracts';
-import { resolveWithinRoot } from '@chaosmos/policy';
+import { normalizeAllowedPaths, resolveWithinRoot } from '@chaosmos/policy';
 
 /**
  * Host-side execution policy (SECURITY.md: "Worker runtime verifies policies at
@@ -28,7 +28,16 @@ export const HostPolicySchema = z
     version: z.literal(1),
     /** Every repository and worktree must resolve inside this directory. */
     workspaceRoot: z.string().min(1),
-    projects: z.array(HostProjectSchema.extend({ repoPath: z.string().min(1) }).strict()).max(50).default([]),
+    projects: z
+      .array(
+        HostProjectSchema.extend({
+          repoPath: z.string().min(1),
+          /** Owner opt-in: approved agent branches may be pushed to this project's `remote`. */
+          allowPush: z.boolean().default(false),
+        }).strict(),
+      )
+      .max(50)
+      .default([]),
     providers: z.object({ claude: ClaudePolicySchema.optional() }).strict().default({}),
   })
   .strict();
@@ -53,11 +62,12 @@ export function savePolicy(stateDir: string, policy: HostPolicy): string {
 }
 
 /** Add or replace one allowlisted project; the repo must already sit inside the workspace root. */
-export function allowProject(policy: HostPolicy | undefined, project: PolicyProject, workspaceRoot = defaultWorkspaceRoot()): HostPolicy {
+export function allowProject(policy: HostPolicy | undefined, project: Omit<PolicyProject, 'allowPush'> & { allowPush?: boolean }, workspaceRoot = defaultWorkspaceRoot()): HostPolicy {
   const base: HostPolicy = policy ?? { version: 1, workspaceRoot, projects: [], providers: { claude: ClaudePolicySchema.parse({}) } };
   const check = resolveWithinRoot(base.workspaceRoot, project.repoPath);
   if (!check.ok) throw new Error(`Repository ${project.repoPath} is ${check.reason === 'outside_root' ? 'outside' : 'not found under'} the workspace root ${base.workspaceRoot}`);
-  return { ...base, projects: [...base.projects.filter((p) => p.id !== project.id), { ...project, repoPath: check.resolved }] };
+  const previous = base.projects.find((p) => p.id === project.id);
+  return { ...base, projects: [...base.projects.filter((p) => p.id !== project.id), { ...project, allowPush: project.allowPush ?? previous?.allowPush ?? false, repoPath: check.resolved }] };
 }
 
 /** What the control plane may know: ids and labels, never local paths. */
@@ -65,21 +75,36 @@ export function advertisedProjects(policy: HostPolicy | undefined): HostProject[
   return (policy?.projects ?? []).map(({ id, name, remote }) => (remote ? { id, name, remote } : { id, name }));
 }
 
+export type JobMode = 'read' | 'write' | 'push';
+
 export type JobDecision =
-  | { ok: true; project: PolicyProject; repoPath: string; timeoutMinutes: number; claude: z.infer<typeof ClaudePolicySchema> }
+  | { ok: true; mode: JobMode; project: PolicyProject; repoPath: string; timeoutMinutes: number; claude: z.infer<typeof ClaudePolicySchema> }
   | { ok: false; reason: string };
 
 /** Re-check every job against local policy before anything is created or spawned. */
 export function checkJob(job: JobSpec, policy: HostPolicy): JobDecision {
-  if (job.sideEffectClass !== 'read-only') return { ok: false, reason: `This host runs read-only steps only (job is ${job.sideEffectClass}).` };
-  if (job.provider !== 'claude') return { ok: false, reason: `No live runner for ${job.provider} on this host.` };
-  const claude = policy.providers.claude;
-  if (!claude?.enabled) return { ok: false, reason: 'Claude Code execution is disabled in the host policy.' };
   if (!/^run_[A-Za-z0-9_-]{4,80}$/.test(job.runId) || !/^[a-z][a-z0-9_]{0,40}$/.test(job.stepKey)) return { ok: false, reason: 'Job identifiers are malformed.' };
   const project = policy.projects.find((p) => p.id === job.projectId);
   if (!project) return { ok: false, reason: `Project ${job.projectId} is not in this host's allowlist.` };
   const repo = resolveWithinRoot(policy.workspaceRoot, project.repoPath);
   if (!repo.ok) return { ok: false, reason: `Repository for ${job.projectId} is ${repo.reason === 'outside_root' ? 'outside the workspace root' : 'missing'}.` };
   if (!existsSync(path.join(repo.resolved, '.git'))) return { ok: false, reason: `Repository for ${job.projectId} is not a git checkout.` };
-  return { ok: true, project, repoPath: repo.resolved, timeoutMinutes: Math.min(job.timeoutMinutes, claude.maxTimeoutMinutes), claude };
+  const claude = policy.providers.claude ?? ClaudePolicySchema.parse({ enabled: false });
+
+  let mode: JobMode;
+  if (job.kind === 'git_push') {
+    if (!project.allowPush || !project.remote) return { ok: false, reason: `Pushing is not enabled for ${job.projectId} in the host policy.` };
+    if (!job.push || job.sideEffectClass !== 'external-write') return { ok: false, reason: 'Push job is missing its approved target.' };
+    mode = 'push';
+  } else {
+    if (job.provider !== 'claude') return { ok: false, reason: `No live runner for ${job.provider ?? 'this provider'} on this host.` };
+    if (!claude.enabled) return { ok: false, reason: 'Claude Code execution is disabled in the host policy.' };
+    if (job.sideEffectClass === 'read-only') mode = 'read';
+    else if (job.sideEffectClass === 'repo-write') {
+      const paths = normalizeAllowedPaths(job.allowedPaths);
+      if (!paths.ok) return { ok: false, reason: paths.reason };
+      mode = 'write';
+    } else return { ok: false, reason: `Agent steps may not perform ${job.sideEffectClass} on this host.` };
+  }
+  return { ok: true, mode, project, repoPath: repo.resolved, timeoutMinutes: Math.min(job.timeoutMinutes, claude.maxTimeoutMinutes), claude };
 }

@@ -2,7 +2,7 @@ export type Command =
   | { cmd: 'probe'; json: boolean }
   | { cmd: 'enroll'; ticket: string; name?: string }
   | { cmd: 'run'; execute: boolean }
-  | { cmd: 'allow-project'; id: string; name: string; repo: string; remote?: string; root?: string }
+  | { cmd: 'allow-project'; id: string; name: string; repo: string; remote?: string; root?: string; allowPush?: boolean }
   | { cmd: 'help'; error?: string };
 
 export function parseArgs(argv: string[]): Command {
@@ -34,7 +34,8 @@ export function parseArgs(argv: string[]): Command {
       if (!id || !name || !repo) return { cmd: 'help', error: 'allow-project requires --id proj_… --name <label> --repo <path>' };
       const remote = flag('remote');
       const root = flag('root');
-      return { cmd: 'allow-project', id, name, repo, ...(remote ? { remote } : {}), ...(root ? { root } : {}) };
+      const push = rest.includes('--allow-push') ? { allowPush: true } : rest.includes('--no-push') ? { allowPush: false } : {};
+      return { cmd: 'allow-project', id, name, repo, ...(remote ? { remote } : {}), ...(root ? { root } : {}), ...push };
     }
     case undefined:
     case 'help':
@@ -51,8 +52,9 @@ export const USAGE = `chaosmos-host — Chaosmos host daemon
 Usage:
   chaosmos-host probe [--json]                 Probe installed agent CLIs (read-only)
   chaosmos-host enroll --ticket <t> [--name n] Enroll this host with a one-time owner ticket
-  chaosmos-host allow-project --id proj_x --name <label> --repo <path> [--remote <url>] [--root <dir>]
-                                               Allowlist a git checkout inside the workspace root
+  chaosmos-host allow-project --id proj_x --name <label> --repo <path> [--remote <url>] [--root <dir>] [--allow-push|--no-push]
+                                               Allowlist a git checkout inside the workspace root;
+                                               --allow-push lets approved agent branches be pushed to --remote
   chaosmos-host run                            Heartbeat + capability reporting only
   chaosmos-host run --execute                  Also claim and run read-only jobs for allowlisted projects
 

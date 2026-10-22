@@ -63,7 +63,8 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   const committed = () => outbox.kick();
   const approvalService = new ApprovalService(db, ingestOpts, committed);
   const hostService = new HostService(db);
-  const jobService = new JobService(db, ingestOpts, committed);
+  const jobService = new JobService(db, ingestOpts, committed, approvalService);
+  approvalService.onDecision((approval) => void jobService.onApprovalDecision(approval).catch((e) => app.log.error(e)));
   const missionDeps = { db, ingestOpts, onCommitted: committed, realExecutionEnabled: config.realExecutionEnabled, jobs: jobService };
   let engine!: SimulationEngine;
   const startMission = async (input: unknown, principal: string) => {
@@ -317,6 +318,10 @@ export function buildServer(deps: ServerDeps): BuiltServer {
   app.post('/api/v1/hosts/:id/jobs/:jobId/artifacts', { config: { auth: 'host' } }, async (req, reply) => {
     const { id, jobId } = req.params as { id: string; jobId: string };
     return reply.status(201).send(await jobService.addArtifact(id, jobId, lease(req), req.body));
+  });
+  app.post('/api/v1/hosts/:id/jobs/:jobId/grant', { config: { auth: 'host' } }, async (req) => {
+    const { id, jobId } = req.params as { id: string; jobId: string };
+    return jobService.consumePushGrant(id, jobId, lease(req), (req.body as { descriptor?: unknown })?.descriptor);
   });
   app.post('/api/v1/hosts/:id/jobs/:jobId/finish', { config: { auth: 'host' } }, async (req) => {
     const { id, jobId } = req.params as { id: string; jobId: string };

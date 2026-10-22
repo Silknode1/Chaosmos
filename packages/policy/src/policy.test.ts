@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, evaluateDecision, hashOperation, issueGrant, verifyGrant, type OperationDescriptor } from './approvals';
+import { canonicalJson, evaluateDecision, gitPushDescriptor, hashOperation, issueGrant, verifyGrant, type OperationDescriptor } from './approvals';
 import { checkIngestPolicy } from './ingest';
-import { resolveWithinRoot } from './paths';
+import { checkChangedPaths, resolveWithinRoot } from './paths';
 
 const opA: OperationDescriptor = {
   operation: 'propose_pull_request',
@@ -101,5 +101,23 @@ describe('ingest policy', () => {
   it('live adapter events are refused while real execution is disabled', () => {
     expect(checkIngestPolicy({ ...base, type: 'step.started', source: 'adapter', simulated: false, payload: {} }, { realExecutionEnabled: false })?.code).toBe('real_execution_disabled');
     expect(checkIngestPolicy({ ...base, type: 'step.started', source: 'adapter', simulated: false, payload: {} }, { realExecutionEnabled: true })).toBeNull();
+  });
+});
+
+describe('changed-path containment for write steps', () => {
+  const allowed = ['src/', 'tests/', 'README.md'];
+  it('accepts changes inside allowed prefixes and exact files', () => {
+    expect(checkChangedPaths([{ path: 'src/a.ts', mode: '100644' }, { path: 'tests/a.test.ts', mode: '100644' }, { path: 'README.md', mode: '100644' }], allowed)).toEqual({ ok: true });
+  });
+  it('rejects files outside, prefix look-alikes, symlinks and unsafe allowlists', () => {
+    expect(checkChangedPaths([{ path: 'package.json', mode: '100644' }, { path: 'srcx/evil.ts', mode: '100644' }, { path: 'src/link', mode: '120000' }], allowed)).toEqual({ ok: false, violations: ['package.json', 'srcx/evil.ts', 'src/link (symlink)'] });
+    expect(checkChangedPaths([{ path: 'a', mode: '100644' }], ['../outside/'])).toMatchObject({ ok: false });
+    expect(checkChangedPaths([{ path: 'a', mode: '100644' }], [])).toMatchObject({ ok: false });
+    expect(checkChangedPaths([{ path: '.git/config', mode: '100644' }], ['.git/'])).toMatchObject({ ok: false });
+  });
+  it('binds a push descriptor to remote, branch and commit', () => {
+    const base = { runId: 'run_x', stepRunId: 'stp_x', hostId: 'host_x', projectId: 'proj_x', remote: 'https://github.com/o/r.git', branch: 'chaosmos/run_x', commit: 'a'.repeat(40) };
+    expect(hashOperation(gitPushDescriptor(base))).toBe(hashOperation(gitPushDescriptor({ ...base, remote: 'https://github.com/o/r' })));
+    expect(hashOperation(gitPushDescriptor(base))).not.toBe(hashOperation(gitPushDescriptor({ ...base, commit: 'b'.repeat(40) })));
   });
 });

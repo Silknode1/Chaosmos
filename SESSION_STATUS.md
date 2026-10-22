@@ -12,6 +12,37 @@
 - `npm run dev` gives a simulated-only stack.
 - `npm run dev:api:live` + `npm run dev:web` + `npm run daemon:execute` gives live runs. Open http://127.0.0.1:3000.
 
+## Update, 2026-10-22 (evening): plan, then implement, then approval, then push
+
+- **New `plan-implement` workflow:** Plan (read-only), then Implement (repo-write), then Approval, then Push branch. It is live-capable, with Claude Code as the only agent runner.
+- **Implement step, on the host:**
+  - Claude Code gets `--tools Read,Glob,Grep,Edit,Write --permission-mode acceptEdits`, still with `--safe-mode --restricted` and no shell.
+  - The plan artifact is handed over as untrusted context.
+  - The host stages the diff and checks every changed path against the mission's allowed paths with `checkChangedPaths`. Symlinks and `..` are rejected.
+  - If the check passes, it commits to a new local branch `chaosmos/<runId>` (author "Chaosmos agent (Claude Code)"). It never touches the default branch.
+  - It uploads `patch.diff` (or `patch.rejected.diff`) and `implementation-summary.md`, then removes the worktree. The branch stays.
+- **Approval gate:**
+  - The scheduler requests a `git_push_branch` approval whose hash binds the remote, branch, commit and `force: false`. It waits up to 24 h.
+  - **Granted:** a push job is queued.
+  - **Denied or expired:** the run is cancelled and the branch stays local.
+- **Push step, on the host:**
+  - The host re-reads the branch commit and the `origin` URL from the real clone.
+  - It sends that descriptor to `POST /hosts/:id/jobs/:jobId/grant`, which verifies and burns the single-use grant.
+  - Only then does it run `git push origin refs/heads/<branch>:refs/heads/<branch>` (no force, no tags).
+  - The host policy must also have `allowPush: true` for the project (`allow-project … --allow-push`).
+- **Tests:**
+  - 6 new end-to-end tests run against a real HTTP control plane, a temporary git repo and a local bare remote.
+  - They cover a successful push of exactly the approved commit, files outside the allowed paths, a symlink, no changes, a denial, a moved branch, push disabled by policy, and a grant replayed or used for a different commit.
+  - New policy unit tests cover path containment and the push descriptor.
+  - Totals: Vitest **122/122**, typecheck clean, Playwright **13/13**.
+- **Real run `run_D0SQpjZxPa6X`** against `Silknode1/Chaosmos`, task "fix projectRouting's unmapped-workflow bug":
+  - Plan took 27 s and implement 23 s, 8 tool calls each, estimated $0.17 in total (Pro plan, not billed per run).
+  - The commit `9b5c86e` changed 2 files under `packages/telemetry/src/`.
+  - The agent said it couldn't run tests. I ran them on its branch in a scratch clone: telemetry **9/9**, typecheck clean.
+  - The run is **waiting for the owner's approval** to push `chaosmos/run_D0SQpjZxPa6X` to GitHub.
+  - **Not yet verified:** that `git push` works from the daemon's scrubbed environment with the owner's credential helper.
+- **Composer:** in live mode you choose "Plan only" or "Plan → implement". It explains write and push limits and the allowed paths, and agent roles default to Claude Code.
+
 ## Update, 2026-10-22 (later): real-code plans
 
 - **Sign-ins:** the owner signed Codex in with ChatGPT and Gemini in with Google. All three report "ready (subscription)" in the probe:
@@ -101,7 +132,10 @@
 - **Routing map:** the Overview map still projects the `parallel-code-review` workflow only. Live `readonly-plan` runs appear in KPIs, runs, activity and run detail, but not as map ribbons.
 - **Playwright Chromium:** Playwright 1.64 wants Chromium 1248, and the cached 1228 headless shell is reused (`scripts/chromium.mjs`).
 
-## Next three prioritized actions
+## Next three prioritized actions (superseded where noted)
+
+> Action 1 below is done: the plan → implement → approval → push workflow shipped in the evening update.
+
 
 1. **Write-capable implement step.** This needs an owner decision.
    - Run Claude Code (or Codex, once its billing is decided) in its own worktree with `acceptEdits`.

@@ -21,6 +21,28 @@ export interface OperationDescriptor {
   arguments: Record<string, unknown>;
 }
 
+/**
+ * The one descriptor for pushing an agent branch. Built identically by the
+ * scheduler (shown to the approver) and by the host from real repository
+ * state just before pushing — any drift in remote, branch or commit changes
+ * the hash and the grant is refused.
+ */
+export function gitPushDescriptor(p: { runId: string; stepRunId: string; hostId: string; projectId: string; remote: string; branch: string; commit: string }): OperationDescriptor {
+  return {
+    operation: 'git_push_branch',
+    runId: p.runId,
+    stepRunId: p.stepRunId,
+    hostId: p.hostId,
+    workspaceId: p.projectId,
+    resource: `repo:${p.projectId}`,
+    arguments: { remote: normalizeRemote(p.remote), branch: p.branch, commit: p.commit, force: false },
+  };
+}
+
+export function normalizeRemote(url: string): string {
+  return url.trim().replace(/\.git$/, '').replace(/\/+$/, '');
+}
+
 /** Deterministic JSON (sorted keys) so the same operation always hashes identically. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);

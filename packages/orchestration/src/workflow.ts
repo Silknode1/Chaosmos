@@ -5,7 +5,7 @@ import { ProviderIdSchema, SideEffectClassSchema, StageSchema, type ProviderId, 
  * Workflow definition schema (compiled form of the DSL sketched in
  * examples/parallel-code-review.workflow.yaml). Published versions are immutable.
  */
-export const StepTypeSchema = z.enum(['agent', 'tests', 'human_approval', 'git_pull_request']);
+export const StepTypeSchema = z.enum(['agent', 'tests', 'human_approval', 'git_pull_request', 'git_push']);
 export type StepType = z.infer<typeof StepTypeSchema>;
 
 export const WorkflowStepSchema = z
@@ -73,24 +73,49 @@ export const READONLY_PLAN: WorkflowDefinition = WorkflowDefinitionSchema.parse(
   ],
 });
 
+/**
+ * Plan, implement on a local branch, then push only after a hash-bound approval.
+ * The implement step's writes are confined to the mission's allowed paths.
+ */
+export const PLAN_IMPLEMENT: WorkflowDefinition = WorkflowDefinitionSchema.parse({
+  id: 'plan-implement',
+  version: 1,
+  name: 'Plan, implement on a local branch, push after approval',
+  security: { projectAccess: 'allowlisted-only', productionDeploy: 'never', mergeRequiresFreshApproval: true },
+  concurrency: { maxParallelSteps: 1 },
+  steps: [
+    { id: 'plan', label: 'Plan', type: 'agent', stage: 'plan', role: 'plan', provider: 'claude', sideEffectClass: 'read-only', workspace: 'isolated-worktree', outputs: ['plan.md'], timeoutMinutes: 10 },
+    { id: 'implement', label: 'Implement', type: 'agent', stage: 'build', role: 'implement', provider: 'claude', needs: ['plan'], sideEffectClass: 'repo-write', workspace: 'isolated-worktree', outputs: ['patch.diff'], timeoutMinutes: 20 },
+    { id: 'request_approval', label: 'Approval', type: 'human_approval', stage: 'approval', needs: ['implement'], sideEffectClass: 'read-only' },
+    { id: 'push_branch', label: 'Push branch', type: 'git_push', stage: 'deliver', needs: ['request_approval'], sideEffectClass: 'external-write', requiresApproval: 'request_approval' },
+  ],
+});
+
 export const BUILTIN_WORKFLOWS: Record<string, WorkflowDefinition> = {
   [PARALLEL_CODE_REVIEW.id]: PARALLEL_CODE_REVIEW,
   [READONLY_PLAN.id]: READONLY_PLAN,
+  [PLAN_IMPLEMENT.id]: PLAN_IMPLEMENT,
 };
 
 /** Providers whose host runtime can execute a step today (others are probe-only). */
 export const LIVE_EXECUTABLE_PROVIDERS: readonly ProviderId[] = ['claude'];
 
 /**
- * Why a (role-bound) workflow cannot run live yet. The v0 host runtime executes
- * read-only agent steps only; anything that writes, tests or gates waits.
+ * Why a (role-bound) workflow cannot run live yet. The host runtime executes
+ * agent steps (read-only, or repo-write confined to allowed paths), approval
+ * gates, and approval-gated branch pushes. Tests and PR steps still wait.
  */
 export function liveSupportIssues(def: WorkflowDefinition): string[] {
   const issues: string[] = [];
   for (const s of def.steps) {
-    if (s.type !== 'agent') issues.push(`Step "${s.label}" is a ${s.type.replace(/_/g, ' ')} step; live execution supports read-only agent steps only.`);
-    else if (s.sideEffectClass !== 'read-only') issues.push(`Step "${s.label}" is ${s.sideEffectClass}; live execution supports read-only agent steps only.`);
-    else if (s.provider && !LIVE_EXECUTABLE_PROVIDERS.includes(s.provider)) issues.push(`Step "${s.label}" uses ${s.provider}, which has no live runner yet (Claude Code only).`);
+    if (s.type === 'agent') {
+      if (s.sideEffectClass !== 'read-only' && s.sideEffectClass !== 'repo-write') issues.push(`Step "${s.label}" is ${s.sideEffectClass}; live agent steps may only read or write the repository.`);
+      else if (s.provider && !LIVE_EXECUTABLE_PROVIDERS.includes(s.provider)) issues.push(`Step "${s.label}" uses ${s.provider}, which has no live runner yet (Claude Code only).`);
+    } else if (s.type === 'git_push') {
+      if (!s.requiresApproval) issues.push(`Step "${s.label}" pushes without an approval gate.`);
+    } else if (s.type !== 'human_approval') {
+      issues.push(`Step "${s.label}" is a ${s.type.replace(/_/g, ' ')} step, which has no live runner yet.`);
+    }
   }
   return issues;
 }

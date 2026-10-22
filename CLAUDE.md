@@ -22,4 +22,5 @@ Safe completion report: implemented files, working behaviors, tests actually run
 - Live path (ADR-0009): host policy `local-run-data/host-daemon/policy.json` is the allowlist.
   - The host builds argv itself and passes the goal on stdin.
   - Child processes get the allowlisted env only (`apps/host-daemon/src/executor/env.ts`). Don't use `--bare`, because it ignores subscription logins.
+- Write steps commit only to `chaosmos/<runId>` branches after the host's allowed-path check. Pushes need the owner's approval in the app *and* `allowPush` in the host policy. Never approve on the owner's behalf.
 - Tests that touch providers use `apps/host-daemon/test-fixtures/fake-claude.mjs`. The e2e suite must never click "Start live mission".

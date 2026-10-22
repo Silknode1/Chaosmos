@@ -81,20 +81,31 @@ export interface HeartbeatResponse {
  * What the scheduler hands a host. Deliberately data-only: the host builds the
  * provider command line from its own templates and policy, never from this.
  */
+export const JOB_CONTEXT_MAX_BYTES = 64 * 1024;
+export const AGENT_BRANCH_PREFIX = 'chaosmos/';
+
 export const JobSpecSchema = z
   .object({
     jobId: z.string().regex(/^job_[A-Za-z0-9_-]+$/),
+    /** `agent` runs a provider CLI; `git_push` pushes an approved local branch (no model involved). */
+    kind: z.enum(['agent', 'git_push']).default('agent'),
     runId: z.string(),
     stepKey: z.string(),
     stepRunId: z.string(),
     label: z.string(),
-    provider: ProviderIdSchema,
+    provider: ProviderIdSchema.optional(),
     projectId: z.string(),
     goal: z.string().max(2000),
     sideEffectClass: SideEffectClassSchema,
     timeoutMinutes: z.number().int().min(1).max(240),
     correlationId: z.string().optional(),
     attempt: z.number().int().min(1),
+    /** Repo-relative prefixes a write step may change; enforced by the host on the produced diff. */
+    allowedPaths: z.array(z.string().min(1).max(200)).max(20).default([]),
+    /** Upstream artifacts handed to this step (untrusted model output, e.g. the plan). */
+    context: z.array(z.object({ name: z.string(), kind: z.string(), content: z.string().max(JOB_CONTEXT_MAX_BYTES) }).strict()).max(4).default([]),
+    /** For git_push: the approved branch/commit and the approval whose single-use grant must match. */
+    push: z.object({ branch: z.string().startsWith(AGENT_BRANCH_PREFIX).max(120), commit: z.string().regex(/^[0-9a-f]{40}$/), approvalId: z.string() }).strict().optional(),
   })
   .strict();
 export type JobSpec = z.infer<typeof JobSpecSchema>;
@@ -113,7 +124,7 @@ export const JOB_ARTIFACT_MAX_BYTES = 64 * 1024;
 export const JobArtifactInputSchema = z
   .object({
     name: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/),
-    kind: z.enum(['plan', 'review', 'summary', 'log', 'other']),
+    kind: z.enum(['plan', 'patch', 'review', 'summary', 'log', 'other']),
     content: z.string().max(JOB_ARTIFACT_MAX_BYTES),
   })
   .strict();
@@ -126,6 +137,10 @@ export const JobFinishInputSchema = z
     exitCode: z.number().int().nullable().optional(),
     reason: z.string().max(500).optional(),
     repoCommit: z.string().regex(/^[0-9a-f]{7,40}$/).optional(),
+    /** Write steps: the local branch the host committed to and the files it changed. */
+    branch: z.string().startsWith(AGENT_BRANCH_PREFIX).max(120).optional(),
+    changedFiles: z.array(z.string().max(300)).max(500).optional(),
+    pushed: z.boolean().optional(),
   })
   .strict();
 export type JobFinishInput = z.infer<typeof JobFinishInputSchema>;

@@ -152,7 +152,7 @@ async function main(): Promise<number> {
   if (args.cmd === 'allow-project') {
     const root = path.resolve(args.root ?? loadPolicy(config.stateDir)?.workspaceRoot ?? defaultWorkspaceRoot());
     const current = loadPolicy(config.stateDir);
-    const next = allowProject(current && current.workspaceRoot === root ? current : current ? { ...current, workspaceRoot: root } : undefined, { id: args.id, name: args.name, repoPath: path.resolve(args.repo), ...(args.remote ? { remote: args.remote } : {}) }, root);
+    const next = allowProject(current && current.workspaceRoot === root ? current : current ? { ...current, workspaceRoot: root } : undefined, { id: args.id, name: args.name, repoPath: path.resolve(args.repo), ...(args.remote ? { remote: args.remote } : {}), ...(args.allowPush !== undefined ? { allowPush: args.allowPush } : {}) }, root);
     if (!current) next.providers.claude = { enabled: true, model: 'sonnet', effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10 };
     const file = savePolicy(config.stateDir, next);
     console.log(`Allowlisted ${args.id} → ${next.projects.find((p) => p.id === args.id)?.repoPath}. Policy: ${file} (mode 0600).`);

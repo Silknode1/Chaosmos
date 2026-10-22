@@ -5,7 +5,7 @@
 // it replays the recorded, redacted Claude Code 2.1.306 stream.
 // Behaviour switches come from the goal text: FAKE:hang waits until signalled,
 // FAKE:error emits an error result and exits 1.
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -16,7 +16,8 @@ const fail = (why) => {
   process.exit(9);
 };
 
-const pairs = [['--output-format', 'stream-json'], ['--tools', 'Read,Glob,Grep'], ['--permission-mode', 'dontAsk'], ['--permission-prompts', 'none']];
+const write = args.includes('Read,Glob,Grep,Edit,Write');
+const pairs = [['--output-format', 'stream-json'], ['--tools', write ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep'], ['--permission-mode', write ? 'acceptEdits' : 'dontAsk'], ['--permission-prompts', 'none']];
 for (const [flag, value] of pairs) if (args[args.indexOf(flag) + 1] !== value || !args.includes(flag)) fail(`${flag} ${value} missing`);
 for (const flag of ['-p', '--verbose', '--safe-mode', '--restricted', '--strict-mcp-config', '--no-session-persistence']) if (!args.includes(flag)) fail(`${flag} missing`);
 for (const bad of ['--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', 'bypassPermissions', '--permission-prompt-tool', '--bare']) if (args.includes(bad)) fail(`${bad} present`);
@@ -29,6 +30,18 @@ process.stdin.on('data', (c) => (stdin += c));
 process.stdin.on('end', () => {
   if (!stdin.includes('<<<GOAL') || !stdin.includes('GOAL>>>')) fail('goal not delivered on stdin');
   if (args.some((a) => stdin.includes(a) && a.length > 20)) fail('prompt text appears in argv');
+  if (write) {
+    // Implement-step behaviour: edit files in the worktree (cwd) like Edit/Write would.
+    if (!stdin.includes('<<<PLAN')) fail('implement step received no plan context');
+    if (stdin.includes('FAKE:outside')) writeFileSync('package.json', '{"name":"tampered"}\n');
+    else if (stdin.includes('FAKE:symlink')) {
+      mkdirSync('src', { recursive: true });
+      symlinkSync('/etc/hosts', 'src/link');
+    } else if (!stdin.includes('FAKE:nochange')) {
+      mkdirSync('src', { recursive: true });
+      writeFileSync('src/feature.ts', 'export const feature = true;\n');
+    }
+  }
   if (stdin.includes('FAKE:hang')) {
     process.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init', session_id: 'fake-session', model: 'fake', tools: ['Glob', 'Grep', 'Read'] })}\n`);
     setInterval(() => undefined, 1000);

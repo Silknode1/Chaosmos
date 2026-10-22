@@ -19,8 +19,12 @@ interface ProjectOption {
 }
 
 const DEMO_PROJECT = 'proj_disposable_demo';
-/** The simulator scripts the parallel workflow only; the host runtime runs read-only steps only. */
-const WORKFLOW_FOR_MODE = { simulated: 'parallel-code-review', live: 'readonly-plan' } as const;
+/** The simulator scripts the parallel workflow only; the host runtime runs the live-capable ones. */
+const LIVE_WORKFLOWS = [
+  { value: 'readonly-plan', label: 'Plan only', hint: 'Read-only: Claude Code writes a plan.' },
+  { value: 'plan-implement', label: 'Plan → implement', hint: 'Plan, then edit allowed paths and commit to a local branch; pushing needs your approval.' },
+] as const;
+type LiveWorkflow = (typeof LIVE_WORKFLOWS)[number]['value'];
 const ROLE_LABELS: Record<keyof MissionInput['roles'], string> = { plan: 'Plan', implement: 'Implement (isolated worktree)', review: 'Independent review (isolated worktree)' };
 
 const SCENARIOS: { value: SimulationScenario; label: string; hint: string }[] = [
@@ -59,7 +63,8 @@ export function MissionComposer() {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [projectId, setProjectId] = useState(DEMO_PROJECT);
   const [preflight, setPreflight] = useState<MissionPreflight | null>(null);
-  const workflowId = WORKFLOW_FOR_MODE[executionMode];
+  const [liveWorkflow, setLiveWorkflow] = useState<LiveWorkflow>('readonly-plan');
+  const workflowId = executionMode === 'simulated' ? 'parallel-code-review' : liveWorkflow;
   const liveProjects = projects.filter((p) => !p.simulated);
 
   useEffect(() => {
@@ -69,6 +74,11 @@ export function MissionComposer() {
   }, []);
 
   // Each mode has one valid project family: the demo repo for simulation, allowlisted repos for live.
+  // Only Claude Code has a live runner; make that the live default for agent roles.
+  useEffect(() => {
+    if (executionMode === 'live') setRoles((r) => ({ ...r, plan: 'claude', implement: 'claude' }));
+  }, [executionMode]);
+
   useEffect(() => {
     if (executionMode === 'simulated') setProjectId(DEMO_PROJECT);
     else if (!liveProjects.some((p) => p.id === projectId)) setProjectId(liveProjects[0]?.id ?? '');
@@ -105,7 +115,8 @@ export function MissionComposer() {
 
   const def = useMemo(() => bindRoles(BUILTIN_WORKFLOWS[workflowId]!, roles), [workflowId, roles]);
   const workflowRoles = useMemo(() => (Object.keys(ROLE_LABELS) as (keyof MissionInput['roles'])[]).filter((r) => def.steps.some((s) => s.role === r)), [def]);
-  const gated = def.steps.some((s) => s.requiresApproval);
+  const gated = def.steps.find((s) => s.requiresApproval);
+  const writes = def.steps.some((s) => s.sideEffectClass === 'repo-write');
   const issues = useMemo(() => validateWorkflow(def), [def]);
   const layers = useMemo(() => topologicalLayers(def), [def]);
   const allowedPaths = paths.split(',').map((p) => p.trim()).filter(Boolean);
@@ -217,11 +228,16 @@ export function MissionComposer() {
                   </div>
                   <ul className="mt-2 list-disc space-y-1 pl-5 text-ink/85">
                     <li>Claude Code runs headless in a fresh git worktree, with read-only tools (Read, Glob, Grep); prompts are denied, never asked.</li>
+                    {writes ? (
+                      <li>
+                        The implement step can also Edit/Write files; the host commits only if every changed file is under <span className="font-mono text-ink">{allowedPaths.join(', ') || '—'}</span>, onto a local <span className="font-mono text-ink">chaosmos/&lt;run&gt;</span> branch. Pushing waits for your approval.
+                      </li>
+                    ) : null}
                     <li>
                       Paid by:{' '}
                       <span className="text-ink">{preflight.authMethod === 'subscription' ? 'your Claude subscription plan (uses plan quota, not billed per run)' : preflight.authMethod === 'api_key' ? 'an API key — billed per token' : 'unknown credential'}</span>
                     </li>
-                    <li>The plan comes back as an artifact; the worktree is removed afterwards.</li>
+                    <li>{writes ? 'The plan, the diff and a change summary come back as artifacts' : 'The plan comes back as an artifact'}; worktrees are removed afterwards.</li>
                   </ul>
                 </div>
               ) : (
@@ -236,6 +252,14 @@ export function MissionComposer() {
                   </ul>
                 </div>
               )
+            ) : null}
+
+            {executionMode === 'live' ? (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-muted">Live workflow</span>
+                <Segmented label="Live workflow" size="md" value={liveWorkflow} onChange={setLiveWorkflow} options={LIVE_WORKFLOWS.map((w) => ({ value: w.value, label: w.label, title: w.hint }))} />
+                <span className="text-[11px] text-faint">{LIVE_WORKFLOWS.find((w) => w.value === liveWorkflow)?.hint}</span>
+              </div>
             ) : null}
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -330,13 +354,17 @@ export function MissionComposer() {
               </div>
               <ul className="space-y-1 text-[12px] text-muted">
                 {gated ? (
-                  <li>• Draft PR proposal: <span className="text-ink">approve once</span>, single-use grant bound to exact arguments</li>
+                  <li>
+                    • {gated.type === 'git_push' ? 'Branch push' : 'Draft PR proposal'}: <span className="text-ink">approve once</span>, single-use grant bound to the exact {gated.type === 'git_push' ? 'remote, branch and commit' : 'arguments'}
+                  </li>
                 ) : (
                   <li>• External writes: <span className="text-ink">none</span> — read-only steps need no approval gate</li>
                 )}
                 <li>• Merge to default branch: <span className="text-ink">not part of this workflow</span></li>
                 <li>• Production deploy: <span className="text-ink">never</span> (rejected by validation)</li>
-                {executionMode === 'live' ? (
+                {executionMode === 'live' && writes ? (
+                  <li>• Data access: reads anywhere in the disposable worktree; writes <span className="text-ink">only under {allowedPaths.join(', ') || 'no paths'}</span>, checked by the host on the diff (symlinks rejected)</li>
+                ) : executionMode === 'live' ? (
                   <li>• Data access: read-only, confined to the disposable worktree — allowed-path filtering is <span className="text-ink">not enforced</span> for read-only steps yet</li>
                 ) : (
                   <li>• Data access: allowed paths only — {allowedPaths.join(', ') || 'none'}</li>
