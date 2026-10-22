@@ -11,7 +11,7 @@ export * from './redact';
 export { makeEvent, parseLine } from './providers/common';
 export { probeClaude, normalizeClaudeStreamLine, claudeResultOf, parseClaudeAuthStatus, CLAUDE_DOCS } from './providers/claude';
 export { probeGrok, normalizeGrokStreamLine, GROK_DOCS } from './providers/grok';
-export { probeGemini, normalizeGeminiStreamLine, GEMINI_DOCS } from './providers/gemini';
+export { probeGemini, normalizeGeminiStreamLine, parseGeminiSettings, GEMINI_DOCS } from './providers/gemini';
 export { probeCodex, parseCodexLoginStatus, CODEX_DOCS } from './providers/codex';
 
 export const ADAPTER_DOCS: Record<ProviderId, string> = {

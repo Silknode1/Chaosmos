@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { NormalizeContext } from '../types';
 import { claudeResultOf, normalizeClaudeStreamLine, parseClaudeAuthStatus } from './claude';
 import { parseCodexLoginStatus } from './codex';
+import { parseGeminiSettings } from './gemini';
 
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../fixtures/claude/stream-json.documented-shape.jsonl');
 
@@ -158,5 +159,13 @@ describe('auth status parsing keeps readiness and method only', () => {
     expect(parseCodexLoginStatus('Logged in using an API key - sk-proj-***abcd', 0)).toEqual({ authenticated: 'ready', authMethod: 'api_key' });
     expect(parseCodexLoginStatus('Logged in using ChatGPT', 0)).toEqual({ authenticated: 'ready', authMethod: 'subscription' });
     expect(parseCodexLoginStatus('Not logged in', 1)).toEqual({ authenticated: 'missing', authMethod: 'unknown' });
+  });
+});
+
+describe('gemini settings parsing keeps the sign-in type only', () => {
+  it('maps Google login, API key and unknown', () => {
+    expect(parseGeminiSettings('{"security":{"auth":{"selectedType":"oauth-personal"}}}')).toEqual({ authenticated: 'ready', authMethod: 'subscription' });
+    expect(parseGeminiSettings('{"selectedAuthType":"gemini-api-key"}')).toEqual({ authenticated: 'unknown', authMethod: 'api_key' });
+    expect(parseGeminiSettings('not json')).toEqual({ authenticated: 'unknown', authMethod: 'unknown' });
   });
 });

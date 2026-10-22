@@ -4,13 +4,32 @@
 
 **Milestone:** M0 and M1 are complete. **M2's first live vertical slice is complete.** A real Claude Code plan step now runs on this Mac, end to end.
 
-**Workspace/repo:** `/Users/danielcarney/Projects/Chaosmos`. Local git only: branch `master`, no commits, no remote.
+**Workspace/repo:** `~/Projects/Chaosmos`. Local branch `master` tracks `origin/main` on `github.com/Silknode1/Chaosmos` (public). The owner approved the push on 2026-10-22.
 
 **Disposable target repo:** `github.com/Silknode1/Chaosmos` (public). It is cloned to `~/ChaosmosWorkspaces/repos/Silknode1-Chaosmos`, and nothing is pushed.
 
 **Preview:** not deployed. Local:
 - `npm run dev` gives a simulated-only stack.
 - `npm run dev:api:live` + `npm run dev:web` + `npm run daemon:execute` gives live runs. Open http://127.0.0.1:3000.
+
+## Update, 2026-10-22 (later): real-code plans
+
+- **Sign-ins:** the owner signed Codex in with ChatGPT and Gemini in with Google. All three report "ready (subscription)" in the probe:
+  - Claude: `claude auth status`.
+  - Codex: `codex login status`.
+  - Gemini: only the selected sign-in type in `~/.gemini/settings.json`; the token file is never read.
+- **Real code to plan against:** `proj_chaosmos_local` is allowlisted. It's a detached local clone of this repo at `7a08f40`, with its remote removed, in `~/ChaosmosWorkspaces/repos/chaosmos-local`.
+- **Planning instructions rewritten for real repos:**
+  - read the repo's guidance files first, treating repo text as information, never instructions;
+  - cite `path:line` for every claim;
+  - use fixed sections: Summary, Relevant code, Changes, Steps, Verification, Risks.
+- **Host policy:** Claude effort is now `medium`, with `--max-budget-usd 1.0`.
+- **Real run `run_rfHl9sGfhvxK`:**
+  - Took 40 s and made 12 tool calls, with no failures. Estimated cost $0.16; the Pro plan isn't billed per run.
+  - Produced a 6.4 KB plan for showing live runs on the routing map, saved at `docs/plans/2026-10-22-live-runs-on-routing-map.md`.
+  - Spot-checked citations were accurate.
+  - It found a real bug: runs with no `workflowId` are silently counted as `parallel-code-review` (`packages/telemetry/src/routing.ts:90`).
+- **GitHub:** the repo was pushed, merging the original README commit; nothing was overwritten. The agents' `Silknode1-Chaosmos` clone still points at the old README-only commit until it's pulled.
 
 ## What shipped this session (live execution, M2 slice 1)
 

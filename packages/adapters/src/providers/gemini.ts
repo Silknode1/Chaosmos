@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AdapterCapabilities, RunEventInput } from '@chaosmos/contracts';
 import type { HostContext, NormalizeContext } from '../types';
-import { makeEvent, n, parseLine, probeBinary, s } from './common';
+import { makeEvent, n, parseLine, probeBinary, s, type AuthReading } from './common';
 
 /**
  * Gemini CLI adapter. Docs: https://geminicli.com/docs/cli/headless/
@@ -11,7 +14,35 @@ import { makeEvent, n, parseLine, probeBinary, s } from './common';
 
 export const GEMINI_DOCS = 'https://geminicli.com/docs/cli/headless/';
 
-export function probeGemini(host?: Partial<HostContext>): Promise<AdapterCapabilities> {
+/**
+ * Gemini CLI has no auth-status command. Its settings file records which sign-in
+ * the owner picked; only that field is read — never the token file.
+ */
+export function parseGeminiSettings(json: string): AuthReading {
+  try {
+    const d = JSON.parse(json) as { selectedAuthType?: unknown; security?: { auth?: { selectedType?: unknown } } };
+    const t = d.selectedAuthType ?? d.security?.auth?.selectedType;
+    if (t === 'oauth-personal') return { authenticated: 'ready', authMethod: 'subscription' };
+    if (t === 'gemini-api-key' || t === 'vertex-ai') return { authenticated: 'unknown', authMethod: 'api_key' };
+    return { authenticated: 'unknown', authMethod: 'unknown' };
+  } catch {
+    return { authenticated: 'unknown', authMethod: 'unknown' };
+  }
+}
+
+export async function probeGemini(host?: Partial<HostContext>): Promise<AdapterCapabilities> {
+  const caps = await probeGeminiBinary(host);
+  if (!caps.installed) return caps;
+  let reading: AuthReading = { authenticated: 'unknown', authMethod: 'unknown' };
+  try {
+    reading = parseGeminiSettings(readFileSync(path.join(os.homedir(), '.gemini', 'settings.json'), 'utf8'));
+  } catch {
+    // no settings file → never signed in through the CLI
+  }
+  return { ...caps, ...reading, probeMethod: `${caps.probeMethod.replace('; auth state not inspected', '')}; auth from ~/.gemini/settings.json selected sign-in type only` };
+}
+
+function probeGeminiBinary(host?: Partial<HostContext>): Promise<AdapterCapabilities> {
   return probeBinary(
     {
       provider: 'gemini',
