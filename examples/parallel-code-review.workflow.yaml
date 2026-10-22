@@ -1,0 +1,46 @@
+# PROPOSED DSL / DOCUMENTATION FIXTURE — NOT AN EXECUTABLE WORKFLOW YET
+id: parallel-code-review
+version: 1
+name: Plan, parallel implement/review, verify and seek approval
+security:
+  projectAccess: allowlisted-only
+  productionDeploy: never
+  mergeRequiresFreshApproval: true
+concurrency:
+  maxParallelSteps: 2
+steps:
+  - id: plan
+    type: agent
+    provider: claude
+    goal: Plan a minimal safe change for the provided task
+    outputs: [plan.md]
+    sideEffectClass: read-only
+  - id: implementation
+    type: agent
+    needs: [plan]
+    provider: codex
+    workspace: isolated-worktree
+    outputs: [patch.diff, implementation-summary.md]
+    sideEffectClass: repo-write
+  - id: independent_review
+    type: agent
+    needs: [plan]
+    provider: gemini
+    workspace: isolated-worktree
+    outputs: [review.md]
+    sideEffectClass: read-only
+  - id: verify
+    type: tests
+    needs: [implementation, independent_review]
+    outputs: [test-results.json]
+    sideEffectClass: repo-write
+  - id: request_approval
+    type: human_approval
+    needs: [verify]
+    action: propose_pull_request
+    permission: approve-once
+  - id: propose_pr
+    type: git_pull_request
+    needs: [request_approval]
+    sideEffectClass: external-write
+    requiresApproval: request_approval

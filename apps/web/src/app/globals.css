@@ -1,0 +1,312 @@
+@import 'tailwindcss';
+
+/*
+ * Chaosmos design tokens — config/design-tokens.json is the source.
+ * Three visual directions re-map the same semantic tokens:
+ *   aetherops (default) · forge · synapse
+ */
+@theme {
+  --color-bg: #0b1020;
+  --color-surface: #111a2c;
+  --color-raised: #17233a;
+  --color-inset: #080e19;
+  --color-line: #293652;
+  --color-line-soft: #1c2740;
+  --color-primary: #805cf5;
+  --color-lavender: #b16bff;
+  --color-telemetry: #26bce3;
+  --color-success: #2ccfaf;
+  --color-warning: #f3b45a;
+  --color-danger: #f16c81;
+  --color-ink: #edf2fc;
+  --color-muted: #93a4be;
+  --color-faint: #5d6d89;
+
+  --color-claude: #a98bff;
+  --color-codex: #5b8cff;
+  --color-gemini: #26bce3;
+  --color-grok: #f07ac8;
+  --color-core: #8fa3c7;
+
+  --font-sans: var(--font-geist-sans), 'Geist', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), 'JetBrains Mono', ui-monospace, monospace;
+  --font-display: var(--font-geist-sans), 'Geist', ui-sans-serif, sans-serif;
+
+  --radius-card: 12px;
+  --radius-graph: 16px;
+  --radius-control: 8px;
+}
+
+:root {
+  color-scheme: dark;
+  --glow-a: rgb(128 92 245 / 0.22);
+  --glow-b: rgb(38 188 227 / 0.12);
+  --card-top: rgb(255 255 255 / 0.045);
+  --card-grad-a: rgb(23 35 58 / 0.78);
+  --card-grad-b: rgb(17 26 44 / 0.86);
+}
+
+[data-direction='forge'] {
+  --color-bg: #0c0d10;
+  --color-surface: #131519;
+  --color-raised: #1a1d23;
+  --color-inset: #08090b;
+  --color-line: #2a2e36;
+  --color-line-soft: #1d2026;
+  --color-primary: #f3b45a;
+  --color-lavender: #ffcf8a;
+  --color-telemetry: #7ee0b6;
+  --color-ink: #e8e6e1;
+  --color-muted: #9a978f;
+  --color-faint: #66635c;
+  --font-display: var(--font-plex-condensed), 'IBM Plex Sans Condensed', ui-sans-serif, sans-serif;
+  --glow-a: rgb(243 180 90 / 0.07);
+  --glow-b: rgb(126 224 182 / 0.05);
+  --card-top: rgb(255 255 255 / 0.03);
+  --card-grad-a: rgb(26 29 35 / 0.9);
+  --card-grad-b: rgb(19 21 25 / 0.95);
+  --radius-card: 6px;
+  --radius-graph: 8px;
+}
+
+[data-direction='synapse'] {
+  --color-bg: #05060f;
+  --color-surface: #0b0d1c;
+  --color-raised: #121530;
+  --color-inset: #04050c;
+  --color-line: #232850;
+  --color-line-soft: #161a38;
+  --color-primary: #9d8cff;
+  --color-lavender: #d4c8ff;
+  --color-telemetry: #5ee4ff;
+  --color-muted: #9aa0c8;
+  --font-display: var(--font-instrument-serif), 'Instrument Serif', Georgia, serif;
+  --glow-a: rgb(157 140 255 / 0.18);
+  --glow-b: rgb(94 228 255 / 0.1);
+  --card-grad-a: rgb(18 21 48 / 0.62);
+  --card-grad-b: rgb(11 13 28 / 0.75);
+  --radius-card: 18px;
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-feature-settings: 'ss01', 'cv11';
+  -webkit-font-smoothing: antialiased;
+  min-height: 100dvh;
+}
+
+/* Atmospheric canvas: nebula glows + fine grain, fixed behind content. */
+.app-atmosphere {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(900px 520px at 18% -8%, var(--glow-a), transparent 62%),
+    radial-gradient(760px 520px at 92% 108%, var(--glow-b), transparent 60%),
+    radial-gradient(600px 400px at 70% 30%, rgb(91 140 255 / 0.05), transparent 70%);
+}
+.app-atmosphere::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.05;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+[data-direction='forge'] .app-atmosphere {
+  background:
+    linear-gradient(rgb(255 255 255 / 0.018) 1px, transparent 1px) 0 0 / 100% 28px,
+    radial-gradient(700px 400px at 10% 0%, var(--glow-a), transparent 60%);
+}
+[data-direction='synapse'] .app-atmosphere {
+  background:
+    radial-gradient(1200px 700px at 50% 40%, var(--glow-a), transparent 65%),
+    radial-gradient(500px 500px at 85% 80%, var(--glow-b), transparent 70%);
+}
+[data-direction='synapse'] .app-atmosphere::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 72% 12%, #cfd8ff 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 42% 68%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 88% 52%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 22% 82%, #bfe9ff 50%, transparent 51%),
+    radial-gradient(1px 1px at 58% 38%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 32% 42%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 92% 88%, #fff 50%, transparent 51%);
+}
+
+/* Card surface: low-contrast hairline, inner top highlight, soft depth. */
+.card {
+  position: relative;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--color-line-soft);
+  background: linear-gradient(180deg, var(--card-grad-a), var(--card-grad-b));
+  box-shadow:
+    inset 0 1px 0 var(--card-top),
+    0 18px 40px -24px rgb(0 0 0 / 0.7);
+  backdrop-filter: blur(10px);
+}
+.card-interactive {
+  transition:
+    border-color 160ms ease,
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+.card-interactive:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 38%, var(--color-line));
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-ring:focus-visible,
+a:focus-visible,
+button:focus-visible,
+[role='button']:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--color-telemetry);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #6d5cff 0%, #805cf5 45%, #4f7dff 100%);
+  box-shadow:
+    0 10px 30px -10px rgb(109 92 255 / 0.75),
+    inset 0 1px 0 rgb(255 255 255 / 0.22);
+}
+[data-direction='forge'] .btn-primary {
+  background: linear-gradient(180deg, #f6c071, #e9a547);
+  color: #1a1206;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.4);
+}
+
+/* Holographic SIMULATED tag */
+.live-badge {
+  background: rgb(52 211 153 / 0.08);
+  border: 1px solid rgb(52 211 153 / 0.45);
+  color: #6ee7b7;
+}
+.sim-badge {
+  background:
+    repeating-linear-gradient(135deg, rgb(243 180 90 / 0.16) 0 6px, rgb(243 180 90 / 0.05) 6px 12px),
+    rgb(243 180 90 / 0.06);
+  border: 1px solid rgb(243 180 90 / 0.42);
+  color: #f6c98a;
+}
+
+/* Event-driven pulses — finite, never looping (DESIGN_SYSTEM §motion). */
+@keyframes node-ping {
+  from {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+.node-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: node-ping 750ms cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.35);
+  }
+}
+.node-active {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: breathe 2.4s ease-in-out infinite;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes flash-in {
+  from {
+    background-color: rgb(38 188 227 / 0.14);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.flash-in {
+  animation: flash-in 1.4s ease-out both;
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.drawer-in {
+  animation: drawer-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .node-active {
+    animation: none !important;
+    opacity: 0.8;
+  }
+  .node-ping {
+    animation: none !important;
+    opacity: 0;
+  }
+}
+[data-reduced-motion='true'] .node-active {
+  animation: none;
+  opacity: 0.8;
+}
+
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+::selection {
+  background: rgb(128 92 245 / 0.45);
+}

@@ -1,0 +1,15 @@
+flowchart TB
+  USER[Owner browser / mobile PWA] -->|HTTPS auth| WEB[Next.js web app]
+  WEB -->|REST + SSE + scoped WebSocket| CP[Fastify control plane]
+  CP --> DB[(PostgreSQL events / workflow state / outbox)]
+  CP --> POLICY[Policy + approvals]
+  CP --> QUEUE[DAG scheduler + work leases]
+  CP <-->|Outbound authenticated worker channel| MAC[Mac daemon]
+  CP <-->|Outbound authenticated worker channel| CLOUD[Cloud Linux daemon]
+  MAC --> AD1[Claude / Codex / Gemini / Grok adapters]
+  CLOUD --> SANDBOX[Restricted Linux workspaces]
+  AD1 --> PTY[PTY processes / SDK sessions]
+  PTY --> GIT[Per-step Git worktrees / artifacts]
+  SANDBOX --> GIT
+  WEB --> RENDER[ghostty-web UI renderer]
+  CP -. authorized terminal stream .-> RENDER

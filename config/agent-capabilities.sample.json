@@ -1,0 +1,66 @@
+{
+  "simulated": true,
+  "description": "UI fixture only. All versions and readiness values are illustrative, not actual host probes.",
+  "hosts": [
+    {
+      "id": "host_local_demo",
+      "name": "Mac Worker (Demo)",
+      "os": "darwin",
+      "state": "simulated",
+      "adapters": [
+        {
+          "provider": "claude",
+          "installed": false,
+          "authenticated": "unknown",
+          "modes": [
+            "sdk",
+            "interactive-pty"
+          ],
+          "structuredEvents": true,
+          "tokenUsage": "unknown"
+        },
+        {
+          "provider": "codex",
+          "installed": false,
+          "authenticated": "unknown",
+          "modes": [
+            "protocol",
+            "interactive-pty"
+          ],
+          "structuredEvents": true,
+          "tokenUsage": "unknown"
+        },
+        {
+          "provider": "gemini",
+          "installed": false,
+          "authenticated": "unknown",
+          "modes": [
+            "headless",
+            "interactive-pty"
+          ],
+          "structuredEvents": true,
+          "tokenUsage": "unknown"
+        },
+        {
+          "provider": "grok",
+          "installed": false,
+          "authenticated": "unknown",
+          "modes": [
+            "headless",
+            "protocol",
+            "interactive-pty"
+          ],
+          "structuredEvents": true,
+          "tokenUsage": "unknown"
+        }
+      ]
+    },
+    {
+      "id": "host_cloud_demo",
+      "name": "Cloud Worker (Demo)",
+      "os": "linux",
+      "state": "simulated",
+      "adapters": []
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+flowchart LR
+    IN[Intake] --> PL[Plan: Claude]
+    PL --> IM[Implement: Codex]
+    PL --> RE[Independent review: Gemini]
+    IM --> TE[Verify / tests]
+    RE --> TE
+    TE --> AP{Human approval}
+    AP -->|approved| PR[Propose PR]
+    AP -->|denied or expired| STOP[Block and audit]
+    PR --> DONE[Completed]

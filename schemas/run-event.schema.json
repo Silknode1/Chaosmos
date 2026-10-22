@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aetherops.example/schemas/run-event-v1.json",
+  "title": "AetherOps RunEvent v1",
+  "type": "object",
+  "required": [
+    "id",
+    "runId",
+    "sequence",
+    "occurredAt",
+    "ingestedAt",
+    "type",
+    "source",
+    "simulated",
+    "payload"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stepRunId": {
+      "type": "string"
+    },
+    "hostId": {
+      "type": "string"
+    },
+    "sessionId": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex",
+        "gemini",
+        "grok"
+      ]
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z_]+\\.[a-z_]+$"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ingestedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "adapter",
+        "runtime",
+        "scheduler",
+        "user",
+        "demo"
+      ]
+    },
+    "correlationId": {
+      "type": "string"
+    },
+    "simulated": {
+      "type": "boolean"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

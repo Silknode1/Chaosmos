@@ -1,0 +1,20 @@
+{
+  "name": "@chaosmos/host-daemon",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "chaosmos-host": "./src/cli.ts"
+  },
+  "scripts": {
+    "start": "tsx src/cli.ts run",
+    "probe": "tsx src/cli.ts probe",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@chaosmos/adapters": "*",
+    "@chaosmos/contracts": "*",
+    "zod": "4.6.7",
+    "@chaosmos/policy": "*"
+  }
+}

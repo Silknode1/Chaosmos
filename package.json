@@ -1,0 +1,39 @@
+{
+  "name": "chaosmos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chaosmos \u2014 private hybrid multi-agent AI command center (control plane, web console, host daemon).",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c magenta,cyan \"npm run dev -w @chaosmos/control-plane\" \"npm run dev -w @chaosmos/web\"",
+    "dev:api": "npm run dev -w @chaosmos/control-plane",
+    "dev:api:live": "ENABLE_REAL_EXECUTION=true npm run dev -w @chaosmos/control-plane",
+    "dev:web": "npm run dev -w @chaosmos/web",
+    "daemon": "npm run start -w @chaosmos/host-daemon",
+    "daemon:execute": "npm run start -w @chaosmos/host-daemon -- --execute",
+    "probe": "npm run probe -w @chaosmos/host-daemon",
+    "db:generate": "npm run generate -w @chaosmos/db",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test",
+    "check": "npm run typecheck && npm run test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/node": "26.6.5",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "concurrently": "^9.2.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.0.5"
+  }
+}

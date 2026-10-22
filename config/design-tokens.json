@@ -1,0 +1,102 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "color": {
+    "background": {
+      "$type": "color",
+      "$value": "#0B1020"
+    },
+    "surface": {
+      "$type": "color",
+      "$value": "#111A2C"
+    },
+    "surfaceRaised": {
+      "$type": "color",
+      "$value": "#17233A"
+    },
+    "surfaceInset": {
+      "$type": "color",
+      "$value": "#080E19"
+    },
+    "border": {
+      "$type": "color",
+      "$value": "#293652"
+    },
+    "primary": {
+      "$type": "color",
+      "$value": "#805CF5"
+    },
+    "lavender": {
+      "$type": "color",
+      "$value": "#B16BFF"
+    },
+    "telemetry": {
+      "$type": "color",
+      "$value": "#26BCE3"
+    },
+    "success": {
+      "$type": "color",
+      "$value": "#2CCFAF"
+    },
+    "warning": {
+      "$type": "color",
+      "$value": "#F3B45A"
+    },
+    "danger": {
+      "$type": "color",
+      "$value": "#F16C81"
+    },
+    "textPrimary": {
+      "$type": "color",
+      "$value": "#EDF2FC"
+    },
+    "textSecondary": {
+      "$type": "color",
+      "$value": "#93A4BE"
+    }
+  },
+  "radius": {
+    "card": {
+      "$type": "dimension",
+      "$value": "12px"
+    },
+    "graph": {
+      "$type": "dimension",
+      "$value": "16px"
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": "8px"
+    }
+  },
+  "spacing": {
+    "unit": {
+      "$type": "dimension",
+      "$value": "8px"
+    },
+    "gutterDesktop": {
+      "$type": "dimension",
+      "$value": "24px"
+    },
+    "gutterMobile": {
+      "$type": "dimension",
+      "$value": "12px"
+    }
+  },
+  "font": {
+    "ui": {
+      "$type": "fontFamily",
+      "$value": [
+        "Geist",
+        "Inter",
+        "sans-serif"
+      ]
+    },
+    "mono": {
+      "$type": "fontFamily",
+      "$value": [
+        "JetBrains Mono",
+        "monospace"
+      ]
+    }
+  }
+}

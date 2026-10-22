@@ -1,0 +1,178 @@
+{
+  "project": "AetherOps",
+  "version": "1.0",
+  "date": "2026-10-20",
+  "kind": "product/engineering handoff starter kit \u2014 not a runnable service",
+  "files": [
+    {
+      "path": ".env.example",
+      "bytes": 642,
+      "sha256": "b0bc9b2da8aeb549af3cfe75d76fbb4588579301cf3cc48a9073486686fc1726"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 188,
+      "sha256": "6d11e5802b4b61b40c105af91735ca39cf8fefbbfb641de64fe32a9c863f8d9e"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 2353,
+      "sha256": "5697cd3fdc982fb51181a99de961fbff1749f429107497563178063c8962fe1d"
+    },
+    {
+      "path": "BLUEPRINT.md",
+      "bytes": 7618,
+      "sha256": "021bbb1f06626ba6e3702505756f6df19b8fd864c406be7f823377efcd752e6b"
+    },
+    {
+      "path": "CLAUDE.md",
+      "bytes": 987,
+      "sha256": "4cdf14a53104b67fc7af6b608fa7e58d219f8880abede5a55ca41e8a10e4bff4"
+    },
+    {
+      "path": "START_HERE.md",
+      "bytes": 5475,
+      "sha256": "97a4c6e0f6ad8fe063bea60469a88003f7ebe3dd3b120ec5a755bce0b6dd6a97"
+    },
+    {
+      "path": "WORK_HANDOFF_PROMPT.md",
+      "bytes": 7167,
+      "sha256": "3f64d2f75aa68a1cb7e2976ee00f2f19d611d26d5ebd9911a8f2fbb4b1ba3c2c"
+    },
+    {
+      "path": "config/agent-capabilities.sample.json",
+      "bytes": 1593,
+      "sha256": "b8d5766bf3f292f31e627215c1f2f4e38525b9b1c187b77866956dfa6c09baf8"
+    },
+    {
+      "path": "config/design-tokens.json",
+      "bytes": 1834,
+      "sha256": "238dc2fa9cf602f60ad659c57c2fcd7b2c6d5066a313045a2cca4b6966bb2152"
+    },
+    {
+      "path": "diagrams/mission-workflow.mmd",
+      "bytes": 312,
+      "sha256": "507ee3032f18fe921b2f13a3261dd241f6df1c70059b5cd5580501eac4d19c07"
+    },
+    {
+      "path": "diagrams/system-architecture.mmd",
+      "bytes": 735,
+      "sha256": "cfd774ada7ad441a1719097d24692ca1a8ec75575eba39535fd8b1a75ae44be2"
+    },
+    {
+      "path": "docs/ADR/0001-events-and-outbox.md",
+      "bytes": 751,
+      "sha256": "062b5e75432d21cdcdaa25a965cd74b3ab4ec17cf8aa797710649fa168fdc22e"
+    },
+    {
+      "path": "docs/ADR/0002-terminal-boundary.md",
+      "bytes": 655,
+      "sha256": "e855f5968d86109817f08fa5b4960618def8f8610b1d673bb6da28a48afd0dcc"
+    },
+    {
+      "path": "docs/ADR/0003-provider-capabilities.md",
+      "bytes": 595,
+      "sha256": "73823c2b69604f854eb8bbcf37c724c07ac8fd8660d381912161dcf3bd30687a"
+    },
+    {
+      "path": "docs/ADR/0004-isolation.md",
+      "bytes": 728,
+      "sha256": "253afac8d0e9279e1a7e3f72943a08245f1c006d40599858a51b333c4cd63592"
+    },
+    {
+      "path": "docs/ADR/0005-hybrid-reconciliation.md",
+      "bytes": 714,
+      "sha256": "6d004b72893a6a1a9fb42cb30947187d1f5bc840f3509ecfa2797f1ca78ac541"
+    },
+    {
+      "path": "docs/AGENT_ADAPTERS.md",
+      "bytes": 4347,
+      "sha256": "17d57f3e056069ce76c47909b91519cda1f2a1fc0dde6be48d62e9d0f9bb9adc"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "bytes": 5815,
+      "sha256": "9b89b3bfd8fb152b853e452b7772c094dcbde6a3a35d6441a758caef8c3ab2a3"
+    },
+    {
+      "path": "docs/DATA_API_CONTRACTS.md",
+      "bytes": 3876,
+      "sha256": "63f6f5db10cf081770e8c65600ebe34bb79a96f888df80f0e4b038f0914828ce"
+    },
+    {
+      "path": "docs/DECISIONS_AND_QUESTIONS.md",
+      "bytes": 2769,
+      "sha256": "72067c7a0536fdb3432e85427b3a24e21c248d6a70f19bd8219e3fccd0082f98"
+    },
+    {
+      "path": "docs/DESIGN_SYSTEM.md",
+      "bytes": 5560,
+      "sha256": "ea676489c5f6e8497bd3fdf9c8276378f881377c9a90528f231be78ee12dc25a"
+    },
+    {
+      "path": "docs/EVENTS_AND_WORKFLOWS.md",
+      "bytes": 4257,
+      "sha256": "e3d97f7a23a8353a780a04f4c93d4252c63e29efe5f916c8fe4af66c3bcb4722"
+    },
+    {
+      "path": "docs/IMPLEMENTATION_ROADMAP.md",
+      "bytes": 5473,
+      "sha256": "9214daae607b65f742afeaf8a227421ca8611012ad9cf0d094ee20f3817882c6"
+    },
+    {
+      "path": "docs/PRODUCT_REQUIREMENTS.md",
+      "bytes": 35600,
+      "sha256": "6fbc58640d7747e27dcbe5fa7df025fab7300ec5646b13a9049968a22387d920"
+    },
+    {
+      "path": "docs/SCREEN_SPECIFICATIONS.md",
+      "bytes": 5214,
+      "sha256": "457620ede29429162aaaa6bcceafddd8f11f15bfeed84041ba1419b7526a293c"
+    },
+    {
+      "path": "docs/SECURITY.md",
+      "bytes": 4070,
+      "sha256": "bf99b0981ebd803f27ec6dd22d8d02188d0572d34fd55132ab1a1ff39bf4bd15"
+    },
+    {
+      "path": "docs/TESTING_AND_QA.md",
+      "bytes": 3054,
+      "sha256": "5589031ca7cf4d4b55068b375dc768c8c653ba7955bb3b8e3cadfe2c38b574b9"
+    },
+    {
+      "path": "docs/UPSTREAM_REFERENCES.md",
+      "bytes": 1619,
+      "sha256": "529ebd48dcf476645d2731c982d609af8e87ac0a2f89113a3a0080d9480e5075"
+    },
+    {
+      "path": "examples/parallel-code-review.workflow.yaml",
+      "bytes": 1277,
+      "sha256": "358cdc6dd41c7a4a24384860fb42929e8774fe5ba30e8b736e8e8f5ef778e0ee"
+    },
+    {
+      "path": "fixtures/demo-events.jsonl",
+      "bytes": 5312,
+      "sha256": "e3adfe327eed2d9c16d2b5b4fbb98c10fcf98c215adb3270ed667d50ef1ea644"
+    },
+    {
+      "path": "references/aetherops-ui-reference.png",
+      "bytes": 728212,
+      "sha256": "a24088a05d1e676b31b8d38e87bdc91e91740454ee25a57e3bb8c07334f3e9f8"
+    },
+    {
+      "path": "schemas/run-event.schema.json",
+      "bytes": 1430,
+      "sha256": "cbca3ed74db8ec74633d06af8f3453433f7c377fdd73f61c9d1fdbbaba5d2324"
+    },
+    {
+      "path": "scripts/preflight.sh",
+      "bytes": 985,
+      "sha256": "e11c0a521f6efc44e5d33722b8159b422889be7284df0bc1eae7153490279baa"
+    },
+    {
+      "path": "templates/SESSION_STATUS.md",
+      "bytes": 735,
+      "sha256": "9c975573dda76e76e8db96463b32422654df050aa5c866408d6dff75eea65675"
+    }
+  ]
+}
