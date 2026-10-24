@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a16604-9675-72c2-a311-7bbc28c4110c"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll read both files and summarize the repository in two lines."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -c 'cat README.md src/math.ts'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -c 'cat README.md src/math.ts'","aggregated_output":"# probe\nA tiny repo used to record Codex events.\nexport const add = (a: number, b: number) => a + b;\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"This tiny repository, named “probe,” is used to record Codex events.\nIts `src/math.ts` exports an `add` function that sums two numbers."}}
+{"type":"turn.completed","usage":{"input_tokens":35495,"cached_input_tokens":26624,"cache_write_input_tokens":0,"output_tokens":89,"reasoning_output_tokens":0}}

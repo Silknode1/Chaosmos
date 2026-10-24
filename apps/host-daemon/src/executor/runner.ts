@@ -1,27 +1,65 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
-import { claudeResultOf, normalizeClaudeStreamLine, redactString, type NormalizeContext } from '@chaosmos/adapters';
-import { AGENT_BRANCH_PREFIX, JOB_ARTIFACT_MAX_BYTES, type JobFinishInput, type JobSpec, type RunEventInput } from '@chaosmos/contracts';
+import { claudeResultOf, createCodexResultTracker, normalizeClaudeStreamLine, normalizeCodexJsonLine, redactString, type NormalizeContext } from '@chaosmos/adapters';
+import { AGENT_BRANCH_PREFIX, JOB_ARTIFACT_MAX_BYTES, type AdapterCapabilities, type JobFinishInput, type JobSpec, type RunEventInput } from '@chaosmos/contracts';
 import { checkChangedPaths, gitPushDescriptor, normalizeRemote } from '@chaosmos/policy';
 import { JobsApiError, type JobsClient } from '../jobs-client';
-import { checkJob, type HostPolicy, type PolicyProject } from '../policy';
-import { claudeArgs, implementPrompt, planPrompt, READ_ONLY_TOOLS, WRITE_TOOLS } from './claude';
+import { checkJob, type AgentSettings, type HostPolicy, type PolicyProject } from '../policy';
+import { claudeArgs, READ_ONLY_TOOLS, WRITE_TOOLS } from './claude';
+import { codexArgs } from './codex';
+import { runChecks } from './checks';
 import { childEnv } from './env';
+import { implementPrompt, planPrompt } from './prompts';
 import { branchCommit, commitToBranch, createWorktree, pushBranch, remoteUrl, removeWorktree, stageChanges, type Worktree } from './workspace';
 
 export interface RunnerDeps {
   client: Pick<JobsClient, 'postEvents' | 'postArtifact' | 'finish' | 'consumeGrant'>;
   policy: HostPolicy;
   hostId: string;
-  /** Absolute path of the provider CLI found by the probe. */
-  claudeBin: string;
+  /** Absolute paths of the provider CLIs found by the probe. */
+  claudeBin?: string;
+  codexBin?: string;
+  /** How each CLI is signed in, from the probe; checked against `requireSubscription`. */
+  authMethods?: Partial<Record<'claude' | 'codex', AdapterCapabilities['authMethod']>>;
   log?: (msg: string) => void;
   /** Grace period between SIGINT and SIGTERM when stopping a run. */
   killGraceMs?: number;
 }
 
 const tilde = (p: string) => p.replace(os.homedir(), '~');
+
+const PROVIDER_LABEL = { claude: 'Claude Code', codex: 'Codex' } as const;
+
+/** Everything provider-specific about running one agent step. */
+interface AgentDriver {
+  label: string;
+  args: string[];
+  normalize: (line: string, ctx: NormalizeContext) => RunEventInput[];
+  /** Feed every stdout line; returns the final answer once the CLI reports one. */
+  track: { push(line: string): void; result(): { text?: string; isError: boolean } | undefined };
+  startedPayload: Record<string, unknown>;
+}
+
+function driverFor(agent: AgentSettings, write: boolean): AgentDriver {
+  if (agent.provider === 'codex') {
+    return {
+      label: PROVIDER_LABEL.codex,
+      args: codexArgs(agent.settings, write ? 'write' : 'read'),
+      normalize: normalizeCodexJsonLine,
+      track: createCodexResultTracker(),
+      startedPayload: { sandbox: write ? 'workspace-write' : 'read-only', network: false, approvalPolicy: 'never', ...(agent.settings.model ? { model: agent.settings.model } : {}) },
+    };
+  }
+  let result: { text?: string; isError: boolean } | undefined;
+  return {
+    label: PROVIDER_LABEL.claude,
+    args: claudeArgs(agent.settings, write ? 'write' : 'read'),
+    normalize: normalizeClaudeStreamLine,
+    track: { push: (line) => void (result = claudeResultOf(line) ?? result), result: () => result },
+    startedPayload: { tools: write ? [...WRITE_TOOLS] : [...READ_ONLY_TOOLS], permissionMode: write ? 'acceptEdits' : 'dontAsk' },
+  };
+}
 
 /** Abort reason meaning the control plane no longer recognizes the lease. */
 export const LEASE_LOST = 'lease_lost';
@@ -47,6 +85,14 @@ export async function runJob(job: JobSpec, lease: string, deps: RunnerDeps, sign
   }
   if (decision.mode === 'push') return runPush(job, lease, deps, decision.project, decision.repoPath, counter, finish);
   const write = decision.mode === 'write';
+  const agent = decision.agent!;
+  const bin = agent.provider === 'codex' ? deps.codexBin : deps.claudeBin;
+  if (!bin) return finish({ outcome: 'refused', reason: `${PROVIDER_LABEL[agent.provider]} is not installed on this host.` });
+  const authMethod = deps.authMethods?.[agent.provider] ?? 'unknown';
+  if (agent.settings.requireSubscription && authMethod !== 'subscription') {
+    return finish({ outcome: 'refused', reason: `${PROVIDER_LABEL[agent.provider]} is signed in with ${authMethod === 'api_key' ? 'an API key' : 'an unknown method'}; this host only runs it on a subscription login. Sign in with your plan or set requireSubscription=false in the host policy.` });
+  }
+  const driver = driverFor(agent, write);
 
   let worktree: Worktree;
   try {
@@ -93,33 +139,31 @@ export async function runJob(job: JobSpec, lease: string, deps: RunnerDeps, sign
       occurredAt: new Date().toISOString(),
       source: 'runtime',
       simulated: false,
-      provider: 'claude',
+      provider: agent.provider,
       correlationId: job.correlationId,
       payload: {
         worktree: tilde(worktree.path),
         repoCommit: worktree.commit,
         mode: 'headless',
-        tools: write ? [...WRITE_TOOLS] : [...READ_ONLY_TOOLS],
-        permissionMode: write ? 'acceptEdits' : 'dontAsk',
+        authMethod,
+        ...driver.startedPayload,
         ...(write ? { allowedPaths: job.allowedPaths } : {}),
         timeoutMinutes: decision.timeoutMinutes,
       },
     },
   ]);
 
-  const args = claudeArgs(decision.claude, decision.mode);
-  log(`running ${job.jobId} (${job.runId}/${job.stepKey}) in ${tilde(worktree.path)}: claude ${args.join(' ')}`);
-  const child = spawn(deps.claudeBin, args, { cwd: worktree.path, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
-  const promptCtx = { remote: decision.project.remote, commit: worktree.commit };
+  log(`running ${job.jobId} (${job.runId}/${job.stepKey}) in ${tilde(worktree.path)}: ${agent.provider} ${driver.args.join(' ')}`);
+  const child = spawn(bin, driver.args, { cwd: worktree.path, env: childEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
+  const promptCtx = { provider: agent.provider, remote: decision.project.remote, commit: worktree.commit };
   child.stdin.end(write ? implementPrompt(job, promptCtx) : planPrompt(job, promptCtx));
 
-  let result: { text?: string; isError: boolean } | undefined;
   let stderrBytes = 0;
   child.stderr.on('data', (chunk: Buffer) => (stderrBytes += chunk.length)); // content stays on the host
   const lines = createInterface({ input: child.stdout });
   lines.on('line', (line) => {
-    result = claudeResultOf(line) ?? result;
-    push(normalizeClaudeStreamLine(line, ctx));
+    driver.track.push(line);
+    push(driver.normalize(line, ctx));
   });
 
   let stopReason: 'cancelled' | 'timed_out' | undefined;
@@ -148,11 +192,12 @@ export async function runJob(job: JobSpec, lease: string, deps: RunnerDeps, sign
   await flush();
   await sending;
 
-  const upload = (name: string, kind: 'plan' | 'patch' | 'summary', content: string) =>
+  const upload = (name: string, kind: 'plan' | 'patch' | 'summary' | 'log', content: string) =>
     withRetry(() => deps.client.postArtifact(job.jobId, lease, { name, kind, content: truncate(redactString(content)) })).catch((e) => log(`artifact ${name} not stored: ${String(e)}`));
   const cleanup = () => removeWorktree(decision.repoPath, worktree.path).catch((e) => log(`worktree cleanup failed: ${String(e)}`));
 
   const exitCode = exit.code;
+  const result = driver.track.result();
   const agentOk = !leaseLost && !stopReason && !exit.error && exitCode === 0 && !!result && !result.isError;
   if (agentOk && !write && result?.text) await upload('plan.md', 'plan', result.text);
 
@@ -174,9 +219,24 @@ export async function runJob(job: JobSpec, lease: string, deps: RunnerDeps, sign
         return finish({ outcome: 'failed', exitCode, reason: `Changes outside the allowed paths (${job.allowedPaths.join(', ')}): ${shown}${paths.violations.length > 5 ? ` and ${paths.violations.length - 5} more` : ''}. Nothing was committed.`.slice(0, 500), repoCommit: worktree.commit, changedFiles });
       }
       const branch = `${AGENT_BRANCH_PREFIX}${job.runId}`;
-      const commit = await commitToBranch(worktree.path, branch, `Chaosmos ${job.runId}: ${job.goal.split('\n')[0]!.slice(0, 60)}\n\nWritten by Claude Code in the "${job.label}" step of Chaosmos run ${job.runId}.\nAllowed paths: ${job.allowedPaths.join(', ')}`);
-      await cleanup(); // the branch stays in the clone; only the worktree directory goes
-      return finish({ outcome: 'succeeded', exitCode, repoCommit: commit, branch, changedFiles });
+      const commit = await commitToBranch(worktree.path, branch, driver.label, `Chaosmos ${job.runId}: ${job.goal.split('\n')[0]!.slice(0, 60)}\n\nWritten by ${driver.label} in the "${job.label}" step of Chaosmos run ${job.runId}.\nAllowed paths: ${job.allowedPaths.join(', ')}`);
+      const checksPolicy = decision.project.checks;
+      if (!checksPolicy) {
+        await cleanup(); // the branch stays in the clone; only the worktree directory goes
+        return finish({ outcome: 'succeeded', exitCode, repoCommit: commit, branch, changedFiles, checks: { status: 'not_configured' } });
+      }
+      // Owner-configured checks run on the committed tree, in the same worktree, before anyone is asked to approve a push.
+      log(`checks for ${job.jobId}: ${checksPolicy.test.map((a) => a.join(' ')).join(' && ')}`);
+      const checked = await runChecks({ cwd: worktree.path, setup: checksPolicy.setup, test: checksPolicy.test, timeoutMs: checksPolicy.timeoutMinutes * 60_000, signal: AbortSignal.any([signal, stopController.signal]), killGraceMs: deps.killGraceMs });
+      await upload('checks.log', 'log', checked.log);
+      await cleanup();
+      const checks = { status: checked.status, durationMs: checked.durationMs, commands: checked.commands.map((c) => c.argv.join(' ').slice(0, 300)) };
+      if (checked.status !== 'passed') {
+        const failedCmd = checked.commands.at(-1)?.argv.join(' ') ?? '';
+        const why = checked.status === 'timed_out' ? `timed out after ${checksPolicy.timeoutMinutes} min` : checked.status === 'error' ? 'could not start' : `exited ${checked.commands.at(-1)?.exitCode}`;
+        return finish({ outcome: 'failed', exitCode, reason: `Checks did not pass on ${branch}: \`${failedCmd}\` ${why}. No push approval was requested; the branch stays local. See checks.log.`.slice(0, 500), repoCommit: commit, branch, changedFiles, checks });
+      }
+      return finish({ outcome: 'succeeded', exitCode, repoCommit: commit, branch, changedFiles, checks });
     } catch (e) {
       await cleanup();
       return finish({ outcome: 'failed', exitCode, reason: `Could not record the change: ${(e as Error).message}`.slice(0, 500), repoCommit: worktree.commit });
@@ -186,9 +246,9 @@ export async function runJob(job: JobSpec, lease: string, deps: RunnerDeps, sign
   await cleanup();
   if (leaseLost) return { outcome: 'failed', reason: 'Lease lost; the control plane marks this step unknown.' };
   if (stopReason) return finish({ outcome: stopReason, exitCode, reason: stopReason === 'timed_out' ? `Stopped after the ${decision.timeoutMinutes}-minute limit.` : 'Stopped at the owner’s request.', repoCommit: worktree.commit });
-  if (exit.error) return finish({ outcome: 'failed', exitCode, reason: `Could not start Claude Code: ${exit.error}`.slice(0, 500), repoCommit: worktree.commit });
+  if (exit.error) return finish({ outcome: 'failed', exitCode, reason: `Could not start ${driver.label}: ${exit.error}`.slice(0, 500), repoCommit: worktree.commit });
   if (agentOk) return finish({ outcome: 'succeeded', exitCode, repoCommit: worktree.commit });
-  const reason = !result ? `Claude Code exited ${exitCode} without a result${stderrBytes ? ' (stderr kept on host)' : ''}.` : result.isError ? 'Claude Code reported an error result.' : `Claude Code exited ${exitCode}.`;
+  const reason = !result ? `${driver.label} exited ${exitCode} without a result${stderrBytes ? ' (stderr kept on host)' : ''}.` : result.isError ? `${driver.label} reported an error result.` : `${driver.label} exited ${exitCode}.`;
   return finish({ outcome: 'failed', exitCode, reason, repoCommit: worktree.commit });
 }
 
@@ -230,8 +290,12 @@ async function runPush(
 
 function terminate(child: ChildProcess, graceMs: number): void {
   child.kill('SIGINT');
-  const t = setTimeout(() => child.exitCode === null && child.kill('SIGTERM'), graceMs);
-  t.unref();
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  setTimeout(() => {
+    if (!alive()) return;
+    child.kill('SIGTERM');
+    setTimeout(() => alive() && child.kill('SIGKILL'), graceMs).unref();
+  }, graceMs).unref();
 }
 
 function truncate(text: string): string {

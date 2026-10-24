@@ -30,6 +30,13 @@ export const LEASE_TTL_MS = 60_000;
 /** A live push waits up to a day for the owner. */
 export const LIVE_APPROVAL_TTL_MS = 24 * 3_600_000;
 
+/** What the host's checks said, in the words the approver reads. Host-reported, not re-run by the control plane. */
+function checksLine(checks: JobFinishInput['checks']): string {
+  if (!checks || checks.status === 'not_configured') return 'No host checks are configured for this project, so nothing was run.';
+  const secs = checks.durationMs !== undefined ? ` in ${Math.round(checks.durationMs / 1000)} s` : '';
+  return `Host checks ${checks.status === 'passed' ? 'passed' : checks.status}${secs}: ${(checks.commands ?? []).join(' && ')}.`;
+}
+
 /** Event types a host may report for the job it holds. Lifecycle verdicts stay with the scheduler. */
 const HOST_EVENT_TYPES: ReadonlySet<RunEventType> = new Set(['step.started', 'tool.started', 'tool.completed', 'tool.failed', 'session.output_available', 'cost.observed']);
 
@@ -88,8 +95,9 @@ export class JobService {
     }
     if (!chosen) blockers.push(candidates.length ? `No eligible host — ${reasons.join('; ')}.` : 'No real host is enrolled.');
 
-    const authMethod = chosen && providers[0] ? ((chosen.adapters ?? []) as AdapterCapabilities[]).find((a) => a.provider === providers[0])?.authMethod : undefined;
-    return { liveCapable: !!def && support.length === 0, blockers, hostId: chosen?.id, hostName: chosen?.name, authMethod };
+    const chosenAdapters = (chosen?.adapters ?? []) as AdapterCapabilities[];
+    const providerAuth = chosen ? providers.map((provider) => ({ provider, authMethod: chosenAdapters.find((a) => a.provider === provider)?.authMethod ?? ('unknown' as const) })) : undefined;
+    return { liveCapable: !!def && support.length === 0, blockers, hostId: chosen?.id, hostName: chosen?.name, authMethod: providerAuth?.[0]?.authMethod, ...(providerAuth ? { providerAuth } : {}) };
   }
 
   // ── Scheduling ───────────────────────────────────────────────────────────
@@ -179,7 +187,7 @@ export class JobService {
         simulated: false,
         eventId,
         correlationId: run.correlationId ?? undefined,
-        rationale: `Push ${outcome.branch} (${outcome.repoCommit.slice(0, 12)}, ${outcome.changedFiles?.length ?? '?'} files) to ${normalizeRemote(project.repoRoot)}. No force push, no PR, no merge.`,
+        rationale: `Push ${outcome.branch} (${outcome.repoCommit.slice(0, 12)}, ${outcome.changedFiles?.length ?? '?'} files) to ${normalizeRemote(project.repoRoot)}. ${checksLine(outcome.checks)} No force push, no PR, no merge.`,
       },
       t,
     );

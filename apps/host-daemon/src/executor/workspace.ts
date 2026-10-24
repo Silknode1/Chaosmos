@@ -68,12 +68,11 @@ export async function stageChanges(worktreePath: string): Promise<StagedChanges>
   return { files, diff, stat };
 }
 
-const AGENT_AUTHOR = { GIT_AUTHOR_NAME: 'Chaosmos agent (Claude Code)', GIT_AUTHOR_EMAIL: 'chaosmos-agent@users.noreply.github.com' };
-
 /** Commit the staged change onto a new local branch. Never touches the default branch. */
-export async function commitToBranch(worktreePath: string, branch: string, message: string): Promise<string> {
+export async function commitToBranch(worktreePath: string, branch: string, agentLabel: string, message: string): Promise<string> {
   await git(['switch', '--create', branch], worktreePath);
-  await gitWithEnv(['-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-q', '-m', message], worktreePath, AGENT_AUTHOR);
+  const author = { GIT_AUTHOR_NAME: `Chaosmos agent (${agentLabel})`, GIT_AUTHOR_EMAIL: 'chaosmos-agent@users.noreply.github.com' };
+  await gitWithEnv(['-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-q', '-m', message], worktreePath, author);
   return git(['rev-parse', 'HEAD'], worktreePath);
 }
 

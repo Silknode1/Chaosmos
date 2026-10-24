@@ -21,7 +21,7 @@ interface ProjectOption {
 const DEMO_PROJECT = 'proj_disposable_demo';
 /** The simulator scripts the parallel workflow only; the host runtime runs the live-capable ones. */
 const LIVE_WORKFLOWS = [
-  { value: 'readonly-plan', label: 'Plan only', hint: 'Read-only: Claude Code writes a plan.' },
+  { value: 'readonly-plan', label: 'Plan only', hint: 'Read-only: the plan agent writes a plan.' },
   { value: 'plan-implement', label: 'Plan → implement', hint: 'Plan, then edit allowed paths and commit to a local branch; pushing needs your approval.' },
 ] as const;
 type LiveWorkflow = (typeof LIVE_WORKFLOWS)[number]['value'];
@@ -74,7 +74,7 @@ export function MissionComposer() {
   }, []);
 
   // Each mode has one valid project family: the demo repo for simulation, allowlisted repos for live.
-  // Only Claude Code has a live runner; make that the live default for agent roles.
+  // Claude Code and Codex have live runners; Claude Code is the live default, Codex is a pick away.
   useEffect(() => {
     if (executionMode === 'live') setRoles((r) => ({ ...r, plan: 'claude', implement: 'claude' }));
   }, [executionMode]);
@@ -121,6 +121,9 @@ export function MissionComposer() {
   const layers = useMemo(() => topologicalLayers(def), [def]);
   const allowedPaths = paths.split(',').map((p) => p.trim()).filter(Boolean);
   const goalOk = goal.trim().length >= 8;
+  const liveProviders = useMemo(() => [...new Set(def.steps.flatMap((s) => (s.type === 'agent' && s.provider ? [s.provider] : [])))], [def]);
+  // Claude Code's file tools stay in the worktree; Codex's sandbox restricts writes and network, not reads.
+  const readScope = liveProviders.includes('codex') ? 'Codex can read files your user can read (its sandbox does not limit reads)' : 'reads stay in the disposable worktree';
   const liveBlocked = executionMode === 'live' && (!preflight || preflight.blockers.length > 0);
   const canStart = goalOk && issues.length === 0 && !busy && !liveBlocked && allowedPaths.length > 0;
 
@@ -214,7 +217,7 @@ export function MissionComposer() {
                   onChange={setExecutionMode}
                   options={[
                     { value: 'simulated', label: <span className="flex items-center gap-1.5"><FlaskConical size={13} /> Simulated</span> },
-                    { value: 'live', label: <span className="flex items-center gap-1.5"><Radio size={13} /> Live</span>, title: 'Runs a real agent on an enrolled host (read-only plan workflow)' },
+                    { value: 'live', label: <span className="flex items-center gap-1.5"><Radio size={13} /> Live</span>, title: 'Runs a real agent (Claude Code or Codex) on an enrolled host' },
                   ]}
                 />
               </div>
@@ -227,15 +230,25 @@ export function MissionComposer() {
                     <CheckCircle2 size={15} /> Ready to run on {preflight.hostName}
                   </div>
                   <ul className="mt-2 list-disc space-y-1 pl-5 text-ink/85">
-                    <li>Claude Code runs headless in a fresh git worktree, with read-only tools (Read, Glob, Grep); prompts are denied, never asked.</li>
+                    {liveProviders.includes('claude') ? <li>Claude Code runs headless in a fresh git worktree with file tools only (Read, Glob, Grep{writes && roles.implement === 'claude' ? ', plus Edit/Write when implementing' : ''}) — no shell; prompts are denied, never asked.</li> : null}
+                    {liveProviders.includes('codex') ? (
+                      <li>
+                        Codex runs <span className="font-mono text-ink">codex exec</span> in a fresh git worktree inside its own sandbox — read-only for planning{writes && roles.implement === 'codex' ? ', workspace-write with network off when implementing (it can run local commands such as tests)' : ''}. Plugins, MCP servers, web search and approval prompts are off. Its sandbox limits writes and network, not reads.
+                      </li>
+                    ) : null}
                     {writes ? (
                       <li>
-                        The implement step can also Edit/Write files; the host commits only if every changed file is under <span className="font-mono text-ink">{allowedPaths.join(', ') || '—'}</span>, onto a local <span className="font-mono text-ink">chaosmos/&lt;run&gt;</span> branch. Pushing waits for your approval.
+                        The host commits only if every changed file is under <span className="font-mono text-ink">{allowedPaths.join(', ') || '—'}</span>, onto a local <span className="font-mono text-ink">chaosmos/&lt;run&gt;</span> branch, then runs any checks configured on the host. Pushing waits for your approval.
                       </li>
                     ) : null}
                     <li>
                       Paid by:{' '}
-                      <span className="text-ink">{preflight.authMethod === 'subscription' ? 'your Claude subscription plan (uses plan quota, not billed per run)' : preflight.authMethod === 'api_key' ? 'an API key — billed per token' : 'unknown credential'}</span>
+                      {(preflight.providerAuth ?? []).map((a, i) => (
+                        <span key={a.provider} className="text-ink">
+                          {i > 0 ? '; ' : ''}
+                          {PROVIDER_META[a.provider].label}: {a.authMethod === 'subscription' ? 'your subscription plan (uses plan quota, not billed per run)' : a.authMethod === 'api_key' ? 'an API key — billed per token' : 'unknown credential'}
+                        </span>
+                      ))}
                     </li>
                     <li>{writes ? 'The plan, the diff and a change summary come back as artifacts' : 'The plan comes back as an artifact'}; worktrees are removed afterwards.</li>
                   </ul>
@@ -363,9 +376,9 @@ export function MissionComposer() {
                 <li>• Merge to default branch: <span className="text-ink">not part of this workflow</span></li>
                 <li>• Production deploy: <span className="text-ink">never</span> (rejected by validation)</li>
                 {executionMode === 'live' && writes ? (
-                  <li>• Data access: reads anywhere in the disposable worktree; writes <span className="text-ink">only under {allowedPaths.join(', ') || 'no paths'}</span>, checked by the host on the diff (symlinks rejected)</li>
+                  <li>• Data access: {readScope}; writes <span className="text-ink">only under {allowedPaths.join(', ') || 'no paths'}</span>, checked by the host on the diff (symlinks rejected)</li>
                 ) : executionMode === 'live' ? (
-                  <li>• Data access: read-only, confined to the disposable worktree — allowed-path filtering is <span className="text-ink">not enforced</span> for read-only steps yet</li>
+                  <li>• Data access: read-only — {readScope}; allowed-path filtering is <span className="text-ink">not enforced</span> for read-only steps yet</li>
                 ) : (
                   <li>• Data access: allowed paths only — {allowedPaths.join(', ') || 'none'}</li>
                 )}

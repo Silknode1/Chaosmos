@@ -98,7 +98,7 @@ export const BUILTIN_WORKFLOWS: Record<string, WorkflowDefinition> = {
 };
 
 /** Providers whose host runtime can execute a step today (others are probe-only). */
-export const LIVE_EXECUTABLE_PROVIDERS: readonly ProviderId[] = ['claude'];
+export const LIVE_EXECUTABLE_PROVIDERS: readonly ProviderId[] = ['claude', 'codex'];
 
 /**
  * Why a (role-bound) workflow cannot run live yet. The host runtime executes
@@ -110,7 +110,7 @@ export function liveSupportIssues(def: WorkflowDefinition): string[] {
   for (const s of def.steps) {
     if (s.type === 'agent') {
       if (s.sideEffectClass !== 'read-only' && s.sideEffectClass !== 'repo-write') issues.push(`Step "${s.label}" is ${s.sideEffectClass}; live agent steps may only read or write the repository.`);
-      else if (s.provider && !LIVE_EXECUTABLE_PROVIDERS.includes(s.provider)) issues.push(`Step "${s.label}" uses ${s.provider}, which has no live runner yet (Claude Code only).`);
+      else if (s.provider && !LIVE_EXECUTABLE_PROVIDERS.includes(s.provider)) issues.push(`Step "${s.label}" uses ${s.provider}, which has no live runner yet (Claude Code and Codex only).`);
     } else if (s.type === 'git_push') {
       if (!s.requiresApproval) issues.push(`Step "${s.label}" pushes without an approval gate.`);
     } else if (s.type !== 'human_approval') {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,9 @@ import { OutboxDispatcher } from '../../../control-plane/src/services/outbox';
 import { sendHeartbeat } from '../heartbeat';
 import { JobsClient } from '../jobs-client';
 import { checkJob, type HostPolicy } from '../policy';
+import { runChecks } from './checks';
 import { claudeArgs, FORBIDDEN_FLAGS } from './claude';
+import { CODEX_DISABLED_FEATURES, codexArgs, FORBIDDEN_CODEX_FLAGS } from './codex';
 import { childEnv } from './env';
 import { LEASE_LOST, runJob } from './runner';
 
@@ -24,6 +26,7 @@ import { LEASE_LOST, runJob } from './runner';
  */
 
 const FAKE_CLAUDE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test-fixtures/fake-claude.mjs');
+const FAKE_CODEX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test-fixtures/fake-codex.mjs');
 const TOKEN = 'test-owner-token-runner-0123456789abcdef0123';
 const owner = { authorization: `Bearer ${TOKEN}` };
 const PROJECT_ID = 'proj_runner_test';
@@ -42,6 +45,7 @@ const adapter: AdapterCapabilities = {
   supportedModes: ['headless'], structuredEvents: true, toolApprovalHandoff: false, resume: false, tokenUsage: 'estimated', supportsInterrupt: true,
   probedAt: new Date().toISOString(), probeMethod: 'test double', notes: [],
 };
+const codexAdapter: AdapterCapabilities = { ...adapter, provider: 'codex', binaryPath: FAKE_CODEX, tokenUsage: 'actual' };
 
 const api = async (method: string, route: string, body?: unknown) => {
   const headers = body === undefined ? owner : { ...owner, 'content-type': 'application/json' };
@@ -58,10 +62,11 @@ async function liveJob(goal: string): Promise<{ spec: JobSpec; lease: string; ru
 }
 
 const run = async (runId: string) => (await api('GET', `/api/v1/runs/${runId}`)).json;
-const deps = () => ({ client, policy, hostId, claudeBin: FAKE_CLAUDE, killGraceMs: 500 });
+const deps = () => ({ client, policy, hostId, claudeBin: FAKE_CLAUDE, codexBin: FAKE_CODEX, authMethods: { claude: 'subscription', codex: 'subscription' } as const, killGraceMs: 500 });
 
 beforeAll(async () => {
   chmodSync(FAKE_CLAUDE, 0o755);
+  chmodSync(FAKE_CODEX, 0o755);
   handle = await openDatabase({ dataDir: 'memory://' });
   const bus = new EventBus();
   const outbox = new OutboxDispatcher(handle.db, bus);
@@ -83,8 +88,8 @@ beforeAll(async () => {
   writeFileSync(path.join(repo, 'README.md'), '# demo\n');
   g('add', '.');
   g('commit', '-q', '-m', 'init');
-  policy = { version: 1, workspaceRoot: root, projects: [{ id: PROJECT_ID, name: 'Runner test repo', repoPath: repo, allowPush: false }], providers: { claude: { enabled: true, effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10 } } };
-  const hb = await sendHeartbeat(apiUrl, hostId, credential, [adapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }], runningSteps: [] });
+  policy = { version: 1, workspaceRoot: root, projects: [{ id: PROJECT_ID, name: 'Runner test repo', repoPath: repo, allowPush: false }], providers: { claude: { enabled: true, effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10, requireSubscription: true }, codex: { enabled: true, maxTimeoutMinutes: 10, requireSubscription: true } } };
+  const hb = await sendHeartbeat(apiUrl, hostId, credential, [adapter, codexAdapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }], runningSteps: [] });
   expect(hb.kind).toBe('ok');
 });
 
@@ -148,7 +153,7 @@ describe('host runtime (test double provider)', () => {
     await waitFor(async () => (await run(runId)).projection.steps.plan?.status === 'running');
     await built.jobService.sweepExpiredLeases(new Date(Date.now() + 120_000));
     // Reconciliation: the next heartbeat tells the daemon the lease is gone.
-    const hb = await sendHeartbeat(apiUrl, hostId, credential, [adapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }], runningSteps: [spec.jobId] });
+    const hb = await sendHeartbeat(apiUrl, hostId, credential, [adapter, codexAdapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }], runningSteps: [spec.jobId] });
     expect(hb).toMatchObject({ kind: 'ok', revokedJobs: [spec.jobId] });
     abortForLease.abort(LEASE_LOST);
     const outcome = await pending;
@@ -165,7 +170,10 @@ describe('host policy and command line', () => {
 
   it('refuses writes, other providers, malformed ids and symlinked repos that escape the root', () => {
     expect(checkJob(job({ sideEffectClass: 'repo-write' }), policy)).toMatchObject({ ok: false });
-    expect(checkJob(job({ provider: 'codex' }), policy)).toMatchObject({ ok: false });
+    expect(checkJob(job({ provider: 'gemini' }), policy)).toMatchObject({ ok: false, reason: expect.stringMatching(/No live runner for gemini/) });
+    const codexOff = { ...policy, providers: { ...policy.providers, codex: { ...policy.providers.codex!, enabled: false } } };
+    expect(checkJob(job({ provider: 'codex' }), codexOff)).toMatchObject({ ok: false, reason: 'Codex execution is disabled in the host policy.' });
+    expect(checkJob(job({ provider: 'codex' }), policy)).toMatchObject({ ok: true, mode: 'read', agent: { provider: 'codex' } });
     expect(checkJob(job({ runId: '../../etc' }), policy)).toMatchObject({ ok: false });
     const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'chaosmos-outside-')));
     execFileSync('git', ['init', '-q'], { cwd: outside });
@@ -177,10 +185,21 @@ describe('host policy and command line', () => {
   });
 
   it('builds a read-only argv with no bypass flags and no job text', () => {
-    const argv = claudeArgs({ enabled: true, effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10, model: 'sonnet' });
+    const argv = claudeArgs({ enabled: true, effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10, model: 'sonnet', requireSubscription: true });
     expect(argv).toEqual(expect.arrayContaining(['--tools', 'Read,Glob,Grep', '--permission-mode', 'dontAsk', '--safe-mode', '--restricted', '--model', 'sonnet']));
     for (const f of FORBIDDEN_FLAGS) expect(argv).not.toContain(f);
     expect(Object.keys(childEnv({ ...process.env, ANTHROPIC_API_KEY: 'x', OPENAI_API_KEY: 'y', GEMINI_API_KEY: 'z', CLAUDE_CODE_SESSION_ID: 'w' }))).toEqual(expect.not.arrayContaining(['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'CLAUDE_CODE_SESSION_ID']));
+  });
+
+  it('builds Codex argv: own sandbox per mode, network off, approvals never, plugins off, prompt on stdin', () => {
+    const read = codexArgs({ enabled: true, maxTimeoutMinutes: 10, requireSubscription: true }, 'read');
+    expect(read.slice(0, 2)).toEqual(['exec', '--json']);
+    expect(read.at(-1)).toBe('-');
+    expect(read).toEqual(expect.arrayContaining(['--sandbox', 'read-only', '--ignore-user-config', '--ignore-rules', '--ephemeral', 'approval_policy="never"', 'web_search="disabled"']));
+    const write = codexArgs({ enabled: true, maxTimeoutMinutes: 10, requireSubscription: true, model: 'gpt-x' }, 'write');
+    expect(write).toEqual(expect.arrayContaining(['--sandbox', 'workspace-write', 'sandbox_workspace_write.network_access=false', '--model', 'gpt-x']));
+    for (const argv of [read, write]) for (const f of FORBIDDEN_CODEX_FLAGS) expect(argv).not.toContain(f);
+    for (const f of CODEX_DISABLED_FEATURES) expect(write.join(' ')).toContain(`--disable ${f}`);
   });
 });
 
@@ -208,7 +227,7 @@ describe('plan → implement → approval → push (test double provider, local 
     g('commit', '-q', '-m', 'init');
     g('push', '-q', 'origin', 'main');
     policy = { ...policy, projects: [...policy.projects, { id: PUSH_PROJECT, name: 'Pushable', repoPath, remote: `file://${remoteDir}`, allowPush: true }] };
-    await sendHeartbeat(apiUrl, hostId, credential, [adapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }, { id: PUSH_PROJECT, name: 'Pushable', remote: `file://${remoteDir}` }], runningSteps: [] });
+    await sendHeartbeat(apiUrl, hostId, credential, [adapter, codexAdapter], fetch, { executionEnabled: true, projects: [{ id: PROJECT_ID, name: 'Runner test repo' }, { id: PUSH_PROJECT, name: 'Pushable', remote: `file://${remoteDir}` }], runningSteps: [] });
   });
 
   const branchOnRemote = (branch: string) => {
@@ -219,17 +238,17 @@ describe('plan → implement → approval → push (test double provider, local 
     }
   };
 
-  async function startPlanImplement(goal: string) {
-    const created = await api('POST', '/api/v1/missions', { goal, projectId: PUSH_PROJECT, workflowId: 'plan-implement', executionMode: 'live', hostPreference: 'mac', roles: { plan: 'claude', implement: 'claude', review: 'gemini' }, allowedPaths: ['src/'] });
+  async function startPlanImplement(goal: string, roles: { plan: 'claude' | 'codex'; implement: 'claude' | 'codex' } = { plan: 'claude', implement: 'claude' }, runDeps = deps) {
+    const created = await api('POST', '/api/v1/missions', { goal, projectId: PUSH_PROJECT, workflowId: 'plan-implement', executionMode: 'live', hostPreference: 'mac', roles: { ...roles, review: 'gemini' }, allowedPaths: ['src/'] });
     expect(created.status).toBe(201);
     const runId = created.json.run.id as string;
     const plan = await client.claim();
     expect(plan.job).toMatchObject({ runId, stepKey: 'plan', kind: 'agent', sideEffectClass: 'read-only' });
-    expect((await runJob(plan.job!, plan.leaseToken!, deps(), new AbortController().signal)).outcome).toBe('succeeded');
+    expect((await runJob(plan.job!, plan.leaseToken!, runDeps(), new AbortController().signal)).outcome).toBe('succeeded');
     const impl = await client.claim();
     expect(impl.job).toMatchObject({ runId, stepKey: 'implement', sideEffectClass: 'repo-write', allowedPaths: ['src/'] });
     expect(impl.job!.context[0]).toMatchObject({ name: 'plan.md', kind: 'plan' });
-    const outcome = await runJob(impl.job!, impl.leaseToken!, deps(), new AbortController().signal);
+    const outcome = await runJob(impl.job!, impl.leaseToken!, runDeps(), new AbortController().signal);
     return { runId, outcome };
   }
 
@@ -308,6 +327,84 @@ describe('plan → implement → approval → push (test double provider, local 
     expect(await runJob(push.job!, push.leaseToken!, deps(), new AbortController().signal)).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/moved since approval/) });
     expect(branchOnRemote(`chaosmos/${runId}`)).toBeUndefined();
     expect((await run(runId)).run.status).toBe('failed');
+  });
+
+  describe('Codex as the agent (test double replaying the 0.163.0 recording)', () => {
+    it('plans with Codex, implements with Codex, commits as Codex and waits for push approval', async () => {
+      const { runId, outcome } = await startPlanImplement('Add a feature flag module with Codex', { plan: 'codex', implement: 'codex' });
+      expect(outcome).toMatchObject({ outcome: 'succeeded', branch: `chaosmos/${runId}`, changedFiles: ['src/feature.ts'] });
+      expect(execFileSync('git', ['show', '--format=%an', '-s', `chaosmos/${runId}`], { cwd: repoPath }).toString()).toMatch(/Chaosmos agent \(Codex\)/);
+      const detail = await run(runId);
+      expect(detail.run.status).toBe('waiting_for_approval');
+      expect(detail.artifacts.find((a: { name: string }) => a.name === 'plan.md').preview).toMatch(/Codex test double/);
+      const { events } = (await api('GET', `/api/v1/runs/${runId}/events`)).json;
+      const started = events.filter((e: { type: string; provider?: string }) => e.type === 'step.started' && e.provider === 'codex');
+      expect(started.map((e: { payload: { sandbox: string } }) => e.payload.sandbox)).toEqual(['read-only', 'workspace-write']);
+      expect(events.some((e: { type: string; provider?: string; payload: { tool?: string } }) => e.type === 'tool.completed' && e.provider === 'codex' && e.payload.tool === 'file_change')).toBe(true);
+      expect(branchOnRemote(`chaosmos/${runId}`)).toBeUndefined();
+    });
+
+    it('mixes providers: Claude plans, Codex implements', async () => {
+      const { outcome } = await startPlanImplement('Claude plans and Codex builds', { plan: 'claude', implement: 'codex' });
+      expect(outcome).toMatchObject({ outcome: 'succeeded', changedFiles: ['src/feature.ts'] });
+    });
+
+    it('a Codex turn.failed fails the step', async () => {
+      const { outcome } = await startPlanImplement('Break it FAKE:codex-error', { plan: 'claude', implement: 'codex' });
+      expect(outcome).toMatchObject({ outcome: 'failed', reason: 'Codex reported an error result.' });
+    });
+
+    it('refuses to run Codex on an API-key login while the policy requires a subscription', async () => {
+      const apiKeyDeps = () => ({ ...deps(), authMethods: { claude: 'subscription', codex: 'api_key' } as const });
+      const created = await api('POST', '/api/v1/missions', { goal: 'Plan on an API key', projectId: PUSH_PROJECT, workflowId: 'plan-implement', executionMode: 'live', hostPreference: 'mac', roles: { plan: 'codex', implement: 'codex', review: 'gemini' }, allowedPaths: ['src/'] });
+      const plan = await client.claim();
+      expect(plan.job).toMatchObject({ runId: created.json.run.id, provider: 'codex' });
+      expect(await runJob(plan.job!, plan.leaseToken!, apiKeyDeps(), new AbortController().signal)).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/Codex is signed in with an API key/) });
+    });
+  });
+
+  describe('owner-configured host checks', () => {
+    const withChecks = async (checks: NonNullable<HostPolicy['projects'][number]['checks']>, fn: () => Promise<void>) => {
+      const before = policy;
+      policy = { ...policy, projects: policy.projects.map((p) => (p.id === PUSH_PROJECT ? { ...p, checks } : p)) };
+      try {
+        await fn();
+      } finally {
+        policy = before;
+      }
+    };
+
+    it('runs on the committed tree before approval and the approval says they passed', () =>
+      withChecks({ setup: [], test: [['node', '-e', "process.exit(require('fs').existsSync('src/feature.ts') ? 0 : 3)"]], timeoutMinutes: 1 }, async () => {
+        const { runId, outcome } = await startPlanImplement('Add a feature that the checks can see');
+        expect(outcome).toMatchObject({ outcome: 'succeeded', checks: { status: 'passed' } });
+        const detail = await run(runId);
+        expect(detail.run.status).toBe('waiting_for_approval');
+        expect(detail.artifacts.map((a: { name: string }) => a.name)).toContain('checks.log');
+        expect(detail.approvals[0].detail.rationale).toMatch(/Host checks passed in \d+ s: node -e/);
+      }));
+
+    it('failing checks fail the step: no approval, branch kept local, output kept as checks.log', () =>
+      withChecks({ setup: [['node', '-e', 'console.log("setup ok")']], test: [['node', '-e', 'console.error("1 test failed"); process.exit(2)']], timeoutMinutes: 1 }, async () => {
+        const { runId, outcome } = await startPlanImplement('Add a feature that breaks the tests');
+        expect(outcome).toMatchObject({ outcome: 'failed', branch: `chaosmos/${runId}`, checks: { status: 'failed' }, reason: expect.stringMatching(/Checks did not pass .* exited 2/) });
+        const detail = await run(runId);
+        expect(detail.run.status).toBe('failed');
+        expect(detail.approvals).toHaveLength(0);
+        expect(detail.artifacts.find((a: { name: string }) => a.name === 'checks.log').preview).toMatch(/setup ok[\s\S]*1 test failed/);
+        expect(execFileSync('git', ['rev-parse', '--verify', `chaosmos/${runId}`], { cwd: repoPath }).toString()).toBeTruthy();
+        expect(branchOnRemote(`chaosmos/${runId}`)).toBeUndefined();
+      }));
+
+    it('a check that hangs is stopped at the time limit together with its children', async () => {
+      const marker = path.join(root, 'grandchild.pid');
+      const hang = `const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync(${JSON.stringify(marker)},String(c.pid));setInterval(()=>{},1000)`;
+      const result = await runChecks({ cwd: root, test: [['node', '-e', hang]], timeoutMs: 1500, killGraceMs: 200 });
+      expect(result.status).toBe('timed_out');
+      await new Promise((r) => setTimeout(r, 500));
+      const pid = Number(readFileSync(marker, 'utf8'));
+      expect(() => process.kill(pid, 0)).toThrow(); // the whole process group is gone
+    });
   });
 
   async function waitForClaim() {

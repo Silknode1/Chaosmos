@@ -64,6 +64,22 @@ A violation fails the step, and the rejected diff is kept for review.
 - runs only after the host re-derives that descriptor from the real clone and the control plane burns the matching single-use grant;
 - also needs per-project `allowPush` in the host policy.
 
+## Addendum (2026-10-22, later): second provider and host checks
+
+**Providers.** The host runs agent steps through one driver per provider: argv, stream normalizer, result tracker. Each driver is built only from host policy, and the prompt goes on stdin.
+- **Claude Code** keeps file tools only.
+- **Codex** relies on its own sandbox: `read-only` for plans; `workspace-write` with network off for implement steps.
+  - Approvals, web search, plugins, apps and hooks are off.
+  - Its sandbox does not limit reads.
+
+Both providers are refused unless the CLI reports a subscription login, unless the owner sets `requireSubscription: false`.
+
+**Checks.** After the commit and before any approval is requested, the host may run owner-configured `checks`:
+- They are argv only, with no shell, the allowlisted env, a time limit and a process-group kill.
+- A failure fails the step and no approval is requested.
+- The result is reported in `finish.checks` and quoted in the approval rationale.
+- The control plane does not re-run checks. They run the repository's code as the owner, unsandboxed, which is why they are per-project and opt-in.
+
 ## Consequences
 
 - Only read-only agent steps on Claude Code are executable for now. `liveSupportIssues()` rejects other workflows at preflight, with reasons.

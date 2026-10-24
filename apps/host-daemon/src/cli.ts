@@ -9,7 +9,7 @@ import { credentialPath, describeCredential, loadCredential, saveCredential } fr
 import { LEASE_LOST, runJob } from './executor/runner';
 import { enroll, sendHeartbeat } from './heartbeat';
 import { JobsClient } from './jobs-client';
-import { advertisedProjects, allowProject, defaultWorkspaceRoot, loadPolicy, policyPath, savePolicy, type HostPolicy } from './policy';
+import { advertisedProjects, allowProject, defaultWorkspaceRoot, loadPolicy, policyPath, savePolicy, setProjectChecks, setProviderEnabled, type HostPolicy } from './policy';
 
 function table(caps: AdapterCapabilities[]): string {
   const rows = caps.map((c) => [PROVIDER_LABELS[c.provider], c.installed ? 'yes' : 'no', c.version ?? '—', c.authenticated + (c.authMethod && c.authMethod !== 'unknown' ? ` (${c.authMethod.replace('_', ' ')})` : ''), c.supportedModes.join(','), c.binaryPath ?? '—']);
@@ -50,7 +50,7 @@ async function runLoop(config: DaemonConfig, execute: boolean): Promise<number> 
       console.error(`--execute needs an allowlisted project in ${policyPath(config.stateDir)}. Run \`chaosmos-host allow-project …\` first.`);
       return 2;
     }
-    console.log(`Execution ENABLED: read-only Claude Code steps for ${policy.projects.map((p) => p.id).join(', ')} inside ${policy.workspaceRoot}.`);
+    console.log(`Execution ENABLED for ${policy.projects.map((p) => `${p.id}${p.allowPush ? ' (push after approval)' : ''}${p.checks ? ' (host checks)' : ''}`).join(', ')} inside ${policy.workspaceRoot}.`);
     console.log('The control plane must also run with ENABLE_REAL_EXECUTION=true. Stop with Ctrl-C; a running step is interrupted and reported as cancelled.');
   } else {
     console.log('Execution disabled: reporting health and capabilities only (start with `run --execute` to accept jobs).');
@@ -77,8 +77,10 @@ async function runLoop(config: DaemonConfig, execute: boolean): Promise<number> 
   const maybeClaim = async () => {
     if (!execute || !policy || active || stop.signal.aborted || Date.now() - lastClaim < 3000) return;
     lastClaim = Date.now();
-    const claude = adapters.find((a) => a.provider === 'claude');
-    if (!claude?.installed || !claude.binaryPath) return;
+    const found = (p: 'claude' | 'codex') => adapters.find((a) => a.provider === p && a.installed && a.binaryPath);
+    const claude = found('claude');
+    const codex = found('codex');
+    if (!claude && !codex) return;
     const claimed = await client.claim().catch((e: unknown) => {
       console.warn(`${stamp()} claim failed: ${String(e)}`);
       return { job: null };
@@ -87,7 +89,16 @@ async function runLoop(config: DaemonConfig, execute: boolean): Promise<number> 
     const spec = claimed.job;
     const abort = new AbortController();
     console.log(`${stamp()} claimed ${spec.jobId} — ${spec.label} for ${spec.runId} (${spec.provider})`);
-    const done = runJob(spec, claimed.leaseToken, { client, policy, hostId: cred.hostId, claudeBin: claude.binaryPath, log: (m) => console.log(`${stamp()} ${m}`) }, abort.signal)
+    const deps = {
+      client,
+      policy,
+      hostId: cred.hostId,
+      ...(claude?.binaryPath ? { claudeBin: claude.binaryPath } : {}),
+      ...(codex?.binaryPath ? { codexBin: codex.binaryPath } : {}),
+      authMethods: { claude: claude?.authMethod, codex: codex?.authMethod },
+      log: (m: string) => console.log(`${stamp()} ${m}`),
+    };
+    const done = runJob(spec, claimed.leaseToken, deps, abort.signal)
       .then((r) => console.log(`${stamp()} ${spec.jobId} finished: ${r.outcome}${r.reason ? ` — ${r.reason}` : ''}`))
       .finally(() => {
         if (active?.spec.jobId === spec.jobId) active = undefined;
@@ -153,9 +164,26 @@ async function main(): Promise<number> {
     const root = path.resolve(args.root ?? loadPolicy(config.stateDir)?.workspaceRoot ?? defaultWorkspaceRoot());
     const current = loadPolicy(config.stateDir);
     const next = allowProject(current && current.workspaceRoot === root ? current : current ? { ...current, workspaceRoot: root } : undefined, { id: args.id, name: args.name, repoPath: path.resolve(args.repo), ...(args.remote ? { remote: args.remote } : {}), ...(args.allowPush !== undefined ? { allowPush: args.allowPush } : {}) }, root);
-    if (!current) next.providers.claude = { enabled: true, model: 'sonnet', effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10 };
+    if (!current) next.providers.claude = { enabled: true, model: 'sonnet', effort: 'low', maxBudgetUsd: 0.5, maxTimeoutMinutes: 10, requireSubscription: true };
     const file = savePolicy(config.stateDir, next);
     console.log(`Allowlisted ${args.id} → ${next.projects.find((p) => p.id === args.id)?.repoPath}. Policy: ${file} (mode 0600).`);
+    return 0;
+  }
+  if (args.cmd === 'enable-provider') {
+    const current = loadPolicy(config.stateDir);
+    if (!current) throw new Error(`No host policy at ${policyPath(config.stateDir)}; run allow-project first.`);
+    const next = setProviderEnabled(current, args.provider, args.enabled, args.model);
+    const file = savePolicy(config.stateDir, next);
+    const p = next.providers[args.provider]!;
+    console.log(`${args.provider} ${p.enabled ? 'enabled' : 'disabled'}${p.model ? ` (model ${p.model})` : ''}; subscription login required: ${p.requireSubscription}. Policy: ${file}. Restart \`run --execute\` to apply.`);
+    return 0;
+  }
+  if (args.cmd === 'set-checks') {
+    const current = loadPolicy(config.stateDir);
+    if (!current) throw new Error(`No host policy at ${policyPath(config.stateDir)}; run allow-project first.`);
+    const next = setProjectChecks(current, args.id, args.clear ? undefined : { setup: args.setup ? [args.setup] : [], test: [args.test!], timeoutMinutes: args.timeoutMinutes ?? 10 });
+    const file = savePolicy(config.stateDir, next);
+    console.log(args.clear ? `Checks cleared for ${args.id}.` : `Checks for ${args.id}: ${[...(args.setup ? [args.setup.join(' ')] : []), args.test!.join(' ')].join(' → ')}. Policy: ${file}.`);
     return 0;
   }
   if (args.cmd === 'enroll') {

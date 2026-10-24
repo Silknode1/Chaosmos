@@ -12,6 +12,30 @@
 - `npm run dev` gives a simulated-only stack.
 - `npm run dev:api:live` + `npm run dev:web` + `npm run daemon:execute` gives live runs. Open http://127.0.0.1:3000.
 
+## Update, 2026-10-22 (night): Codex as a second agent, and host checks on agent branches
+
+- **Codex runner (`codex-cli 0.163.0`, ChatGPT login):** Codex can now take the plan role, the implement role, or both, alongside Claude Code.
+  - **Command line:** the host runs `codex exec --json --ephemeral --ignore-user-config --ignore-rules` with its own sandbox (`read-only` for plans; `workspace-write` with `network_access=false` for implement steps) and these settings: `approval_policy="never"`, `web_search="disabled"`, `allow_login_shell=false`, `shell_environment_policy.inherit="core"`.
+  - **Features switched off:** plugins, apps, hooks, multi-agent, browser, computer use, image generation and tool suggestions, each with its own `--disable` flag. The prompt goes on stdin.
+  - **Code:** `apps/host-daemon/src/executor/codex.ts`. The normalizer and result tracker are in `packages/adapters/src/providers/codex.ts`.
+  - **Docs used:** developers.openai.com/codex/noninteractive and the learn.chatgpt.com config reference and advanced-config pages.
+- **Finding: plugin MCP servers.** `--ignore-user-config` alone still started an installed Codex plugin's MCP server (Firecrawl). The `--disable` list stops it; stderr was empty afterwards. Recorded fixtures and notes are in `packages/adapters/fixtures/codex/`.
+- **Codex limits to know:**
+  - Codex can run commands inside its sandbox, such as tests when implementing. The sandbox limits writes and network, **not reads**, and the composer says so.
+  - The host's allowed-path check still decides what gets committed.
+- **Subscription guard:** both providers now refuse to run unless their CLI reports a subscription login (`requireSubscription`, default true).
+  - Codex is off until the owner runs `chaosmos-host enable-provider codex`. It is enabled on this Mac.
+- **Host checks on agent branches** (`chaosmos-host set-checks --id … --setup "<cmd>" --test "<cmd>"`):
+  - **What runs:** owner-set commands only, run as argv with no shell, in the committed worktree, with the allowlisted env plus `CI=1`, in their own process group, with a time limit.
+  - **Results:** the output becomes `checks.log`. A failure fails the step, so no approval is requested and the branch stays local. A pass is stated in the approval's rationale.
+  - **Not sandboxed:** this runs the repo's code as the owner.
+  - **Configured for `proj_silknode1_chaosmos`:** `npm ci --prefer-offline --no-audit --no-fund --ignore-scripts`, then `npm run check`, with a 10-minute limit.
+- **Agent branch `chaosmos/run_D0SQpjZxPa6X` tested by hand:** in a throwaway worktree, a clean `npm ci` took 5 s, then **115/115 tests passed** in 8 s.
+- **Real Codex run `run_qfybXUHJjoZG`:** a read-only plan on `Silknode1/Chaosmos`. It took 61 s, ran 6 sandboxed shell reads, and produced a 4.9 KB plan for showing plan usage on Fleet, with `path:line` citations. It was paid by the ChatGPT plan. Screenshot: `docs/screenshots/tour/13-codex-plan-run.png`.
+- **Fix:** process cleanup now ends in SIGKILL (SIGINT, then SIGTERM, then SIGKILL). An orphaned test double from an earlier, interrupted test run had been left running for 3 h.
+- **Push approval for `run_D0SQpjZxPa6X`:** the owner asked in chat for it to be approved. The auto-mode safety check blocked the agent from confirming it (self-approval), so it is **still pending** in Approvals for the owner to click.
+- **Tests:** Vitest **135/135** (new: Codex normalizer against the recordings, Codex argv, Codex plan → implement through approval, mixed providers, `turn.failed`, API-key refusal, and checks that pass, fail or hang), typecheck clean, Playwright **13/13**.
+
 ## Update, 2026-10-22 (evening): plan, then implement, then approval, then push
 
 - **New `plan-implement` workflow:** Plan (read-only), then Implement (repo-write), then Approval, then Push branch. It is live-capable, with Claude Code as the only agent runner.

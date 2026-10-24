@@ -20,7 +20,7 @@ test.describe('Mission lifecycle (simulated)', () => {
     await expect(page.getByText('Checking hosts…')).toHaveCount(0, { timeout: 10_000 });
     if (await ready.isVisible()) {
       await expect(ready).toContainText(/Paid by:/);
-      await expect(ready).toContainText(/read-only tools/);
+      await expect(ready).toContainText(/Claude Code runs headless .* file tools only/);
       await expect(page.getByRole('button', { name: /Start live mission/ })).toBeEnabled();
     } else {
       await expect(blocked.locator('li').first()).toBeVisible();

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HostProjectSchema, SideEffectClassSchema } from './domain';
-import { ProviderIdSchema } from './providers';
+import { ProviderIdSchema, type ProviderId } from './providers';
 
 /** POST /api/v1/missions */
 export const SIMULATION_SCENARIOS = ['nominal', 'step_failure', 'host_disconnect'] as const;
@@ -141,6 +141,15 @@ export const JobFinishInputSchema = z
     branch: z.string().startsWith(AGENT_BRANCH_PREFIX).max(120).optional(),
     changedFiles: z.array(z.string().max(300)).max(500).optional(),
     pushed: z.boolean().optional(),
+    /** Write steps: owner-configured checks the host ran on the committed branch. */
+    checks: z
+      .object({
+        status: z.enum(['passed', 'failed', 'timed_out', 'error', 'not_configured']),
+        durationMs: z.number().int().nonnegative().optional(),
+        commands: z.array(z.string().max(300)).max(8).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type JobFinishInput = z.infer<typeof JobFinishInputSchema>;
@@ -153,6 +162,8 @@ export interface MissionPreflight {
   hostName?: string;
   /** How the chosen host's CLI authenticates, so the composer can say who pays. */
   authMethod?: 'subscription' | 'api_key' | 'unknown';
+  /** Same, for every provider the mission's agent steps use. */
+  providerAuth?: { provider: ProviderId; authMethod: 'subscription' | 'api_key' | 'unknown' }[];
 }
 
 export const ApiErrorSchema = z.object({

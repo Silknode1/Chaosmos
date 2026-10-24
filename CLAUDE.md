@@ -17,10 +17,13 @@ Safe completion report: implemented files, working behaviors, tests actually run
 - Proxy CSRF check compares `Origin` host with the request `Host` header (Next normalizes `nextUrl` to `localhost`).
 - Visual QA: `node scripts/screenshot.mjs`, `scripts/visual-compare.mjs`, `scripts/check-overflow.mjs`. Playwright reuses a cached Chromium via `scripts/chromium.mjs` when its pinned revision isn't installed.
 - Never run provider sessions (`claude -p`, `grok -p`, ACP) without explicit owner approval.
-  - Owner approval so far (2026-10-22): read-only Claude Code runs on the claude.ai subscription, against the disposable `Silknode1/Chaosmos` clone only.
+  - Owner approval so far (2026-10-22): Claude Code and Codex runs on their subscription logins (Claude Pro, ChatGPT), against the disposable `Silknode1/Chaosmos` clone only. The host refuses either CLI on an API-key login (`requireSubscription`).
   - Probes run `--version` plus each CLI's own auth-status command.
 - Live path (ADR-0009): host policy `local-run-data/host-daemon/policy.json` is the allowlist.
   - The host builds argv itself and passes the goal on stdin.
   - Child processes get the allowlisted env only (`apps/host-daemon/src/executor/env.ts`). Don't use `--bare`, because it ignores subscription logins.
 - Write steps commit only to `chaosmos/<runId>` branches after the host's allowed-path check. Pushes need the owner's approval in the app *and* `allowPush` in the host policy. Never approve on the owner's behalf.
-- Tests that touch providers use `apps/host-daemon/test-fixtures/fake-claude.mjs`. The e2e suite must never click "Start live mission".
+- Codex runs with its own sandbox plus `--disable` for plugins/apps/hooks: `--ignore-user-config` alone still loads plugin MCP servers (see `packages/adapters/fixtures/codex/README.md`).
+- Host checks (`set-checks`) run repo code unsandboxed as the owner after the commit; a failure blocks the push approval.
+- `npm run start -w @chaosmos/host-daemon` already includes `run`; call other subcommands with `npx tsx src/cli.ts <cmd>` from `apps/host-daemon`.
+- Tests that touch providers use `apps/host-daemon/test-fixtures/fake-claude.mjs` and `fake-codex.mjs`. The e2e suite must never click "Start live mission".
