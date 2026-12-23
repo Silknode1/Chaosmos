@@ -15,7 +15,7 @@
     "@chaosmos/telemetry": "*",
     "geist": "1.8.1",
     "lucide-react": "1.61.0",
-    "next": "16.4.2",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
