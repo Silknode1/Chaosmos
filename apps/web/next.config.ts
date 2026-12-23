@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@chaosmos/contracts', '@chaosmos/orchestration', '@chaosmos/telemetry'],
   poweredByHeader: false,
   devIndicators: false,
+  experimental: {
+    agentUpgrade: 'security',
+  },
   async redirects() {
     return [{ source: '/', destination: '/overview', permanent: false }];
   },
