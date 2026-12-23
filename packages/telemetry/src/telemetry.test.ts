@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { RunEventSchema, type RunEvent } from '@chaosmos/contracts';
-import { emptyRun, reduceEvents, type RunProjection } from '@chaosmos/orchestration';
+import { BUILTIN_WORKFLOWS, emptyRun, reduceEvents, type RunProjection } from '@chaosmos/orchestration';
 import { computeKpis, costSeries } from './metrics';
 import { formatShare, projectRouting } from './routing';
 
@@ -17,13 +17,14 @@ describe('routing projection', () => {
   it('renders the workflow skeleton with zero counts when nothing has run', () => {
     const p = projectRouting([]);
     expect(p.totalRuns).toBe(0);
+    expect(p.unmappedRuns).toBe(0);
     expect(p.lanes).toEqual(['claude', 'codex', 'gemini']);
     expect(p.links.every((l) => l.count === 0)).toBe(true);
     expect(p.nodes.find((n) => n.id === 'deliver@codex')).toBeDefined();
   });
 
   it('derives link counts and denominators from the fixture run', () => {
-    const run = reduceEvents('run_demo_001', fixture);
+    const run = { ...reduceEvents('run_demo_001', fixture), workflowId: 'parallel-code-review' };
     const p = projectRouting([run]);
     const link = (id: string) => p.links.find((l) => l.id === id);
     expect(link('intake@claude->plan@claude')?.count).toBe(1);
@@ -39,10 +40,37 @@ describe('routing projection', () => {
   });
 
   it('places a rebound provider on its own lane', () => {
-    const run = reduceEvents('run_demo_001', fixture.map((e) => (e.stepRunId === 'step_implementation_demo' ? { ...e, provider: 'grok' as const } : e)));
+    const run = { ...reduceEvents('run_demo_001', fixture.map((e) => (e.stepRunId === 'step_implementation_demo' ? { ...e, provider: 'grok' as const } : e))), workflowId: 'parallel-code-review' };
     const p = projectRouting([run]);
     expect(p.lanes).toContain('grok');
     expect(p.links.find((l) => l.id === 'plan@claude->implementation@grok')?.count).toBe(1);
+  });
+
+  it.each([undefined, 'does-not-exist'])('excludes a run with workflow ID %s', (workflowId) => {
+    const run = { ...reduceEvents('run_demo_001', fixture), workflowId };
+    const p = projectRouting([run]);
+    expect(p.totalRuns).toBe(0);
+    expect(p.unmappedRuns).toBe(1);
+    expect(p.nodes.every((n) => n.count === 0)).toBe(true);
+    expect(p.links.every((l) => l.count === 0)).toBe(true);
+  });
+
+  it('does not count runs of another known workflow as unmapped', () => {
+    const run = { ...reduceEvents('run_demo_001', fixture), workflowId: 'plan-implement' };
+    const p = projectRouting([run]);
+    expect(p.totalRuns).toBe(0);
+    expect(p.unmappedRuns).toBe(0);
+  });
+
+  it('resolves workflows and unmapped runs from an injected registry', () => {
+    const registry = { 'custom-review': { ...BUILTIN_WORKFLOWS['parallel-code-review']!, id: 'custom-review' } };
+    const custom = { ...reduceEvents('run_demo_001', fixture), workflowId: 'custom-review' };
+    const builtin = { ...reduceEvents('run_demo_002', fixture), workflowId: 'parallel-code-review' };
+    const p = projectRouting([custom, builtin], 'custom-review', registry);
+    expect(p.totalRuns).toBe(1);
+    expect(p.unmappedRuns).toBe(1);
+    expect(p.links.find((l) => l.id === 'intake@claude->plan@claude')?.count).toBe(1);
+    expect(() => projectRouting([], 'parallel-code-review', registry)).toThrow('Unknown workflow parallel-code-review');
   });
 
   it('only shows percentages with a meaningful denominator', () => {

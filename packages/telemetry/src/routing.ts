@@ -50,6 +50,8 @@ export interface RoutingProjection {
   nodes: RoutingNode[];
   links: RoutingLink[];
   totalRuns: number;
+  /** Runs excluded because their workflow ID is missing or not a known workflow. */
+  unmappedRuns: number;
 }
 
 const LANE_ORDER: Lane[] = ['claude', 'codex', 'gemini', 'grok', 'core'];
@@ -84,10 +86,18 @@ interface MutableLink extends RoutingLink {
   runSet: Set<string>;
 }
 
-export function projectRouting(runs: readonly RunProjection[], workflowId = 'parallel-code-review'): RoutingProjection {
-  const def = BUILTIN_WORKFLOWS[workflowId];
+/** Workflow definitions by ID. Defaults to the built-ins; pass DB-backed definitions once they exist. */
+export type WorkflowRegistry = Readonly<Record<string, WorkflowDefinition>>;
+
+export function projectRouting(
+  runs: readonly RunProjection[],
+  workflowId = 'parallel-code-review',
+  registry: WorkflowRegistry = BUILTIN_WORKFLOWS,
+): RoutingProjection {
+  const def = Object.hasOwn(registry, workflowId) ? registry[workflowId] : undefined;
   if (!def) throw new Error(`Unknown workflow ${workflowId}`);
-  const scoped = runs.filter((r) => (r.workflowId ?? workflowId) === workflowId);
+  const scoped = runs.filter((r) => r.workflowId === workflowId);
+  const unmappedRuns = runs.filter((r) => !r.workflowId || !Object.hasOwn(registry, r.workflowId)).length;
 
   const nodes = new Map<string, MutableNode>();
   const links = new Map<string, MutableLink>();
@@ -214,6 +224,7 @@ export function projectRouting(runs: readonly RunProjection[], workflowId = 'par
     nodes: [...nodes.values()].map(strip),
     links: [...links.values()].map(strip),
     totalRuns: scoped.length,
+    unmappedRuns,
   };
 }
 
