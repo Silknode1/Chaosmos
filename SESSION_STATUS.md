@@ -1,6 +1,6 @@
 # Chaosmos Session Status
 
-**Date:** 2026-10-22
+**Date:** 2026-12-22 (last update; the sections below are dated)
 
 **Milestone:** M0 and M1 are complete. **M2's first live vertical slice is complete.** A real Claude Code plan step now runs on this Mac, end to end.
 
@@ -11,6 +11,42 @@
 **Preview:** not deployed. Local:
 - `npm run dev` gives a simulated-only stack.
 - `npm run dev:api:live` + `npm run dev:web` + `npm run daemon:execute` gives live runs. Open http://127.0.0.1:3000.
+
+## Handoff, 2026-12-22 (night): dependency security sweep and routing fix
+
+**Start here.** `master` = `origin/main` = `995bd14`. No open PRs, no extra worktrees, no remote branches besides `main`. `npm audit`: 0 vulnerabilities.
+
+**Live mode is OFF.** The running stack was restarted with plain `npm run dev`, which is simulated-only, and no `daemon:execute` worker is running. The worker probably exited with a 401 when worktree e2e runs took port 4000. To restore live mode:
+1. Stop the simulated `npm run dev`.
+2. Start `npm run dev:api:live` and `npm run dev:web`.
+3. Then start `npm run daemon:execute`.
+
+Don't re-enroll the host. Agents must not start the worker without the owner.
+
+Merged tonight (all rebase-merged, GitGuardian green):
+
+| PR | Commit | What |
+|---|---|---|
+| #1 | `17a3b9d` | Next.js 16.4.2 → **16.5.3**, from `next upgrade --agent=security`. Fixes 7 moderate GHSAs (use-cache leaks/poisoning, SVG optimizer bypass, Edge HttpOnly cookie, forwarded-response injection). Sets `experimental.agentUpgrade: 'security'` in `apps/web/next.config.ts`. |
+| #2 | `e151385` | vite 8.3.5 → **8.4.5** (transitive, via vitest), lockfile only. Fixes **critical** GHSA-p4f5-76q4-ffq7 (dev-server RCE). |
+| #3 | `b27d9ab` | Commits `apps/web/AGENTS.md`, which `next dev` 16.5.3 generates (`node_modules/next/dist/server/lib/generate-agent-files.js`). |
+| #4 | `fea0cd5` | Root `package.json` override: `@esbuild-kit/core-utils` → `esbuild ">=0.25.0 <1"`. Fixes 4 moderate GHSA-67mh-4wv8-2f99 findings via drizzle-kit 0.31.11, which is the latest stable but still declares the deprecated `@esbuild-kit/esm-loader`. Unreachable before (drizzle-kit never imports it; only `transform` is used). **Remove the override when drizzle-kit 1.0 is stable.** |
+| #5 | `995bd14` | `projectRouting`: exact workflow scoping (no `?? workflowId` fallback); `unmappedRuns` counts only missing/unknown IDs, not other known workflows; optional `registry` parameter (`WorkflowRegistry`, default `BUILTIN_WORKFLOWS`) as the seam for DB `workflow_versions`. Supersedes Codex run `run_dDtQQqZD4Ge5`. Its remote branch is deleted; commit `b804cd54` can be re-pushed if ever needed. |
+
+Verified on merged `995bd14`: `npm run check` passes (typecheck + **139/139** Vitest), `npm run e2e` **13/13**, `next build` clean (12 routes).
+
+Gotchas learned:
+- **npm install-scripts policy:** it blocks the `esbuild`/`fsevents` postinstalls. Left unapproved on purpose, and everything passes without them.
+- **`gh pr merge --delete-branch`** removes the matching local worktree and branch. Run from a checkout of the head branch, it switches you onto a new local `main`: switch back to `master` and delete it.
+- **`next upgrade --agent=security`** checks open PRs for a `<!-- next-upgrade: security; path="apps/web" -->` marker; keep that marker in upgrade PRs. Run its telemetry report from `apps/web`. Run from elsewhere, it can't read the version.
+- **Fresh worktrees:** a per-workspace `npm install -w` installs only part of the tree; run a full root install before verifying. After hand-editing `package-lock.json`, prove it with `rm -rf node_modules && npm ci`.
+- **Playwright** `reuseExistingServer: true` silently tests whatever is on :3000/:4000. Make sure the right checkout owns those ports before trusting e2e.
+- **LocatorJS:** the hydration-mismatch noise in e2e logs (`data-locator-hook-status-message`) comes from the LocatorJS Chrome extension, not the app.
+
+Next three:
+1. Restore the live stack (above) and confirm the worker shows healthy in Fleet.
+2. Wire `unmappedRuns` into the Overview so a non-zero count is visible.
+3. When DB-backed workflows land, pass the registry into `projectRouting` and remove the `BUILTIN_WORKFLOWS` coupling in `missions.ts`, `jobs.ts` and `server.ts`.
 
 ## Update, 2026-10-22 (night): Codex as a second agent, and host checks on agent branches
 
